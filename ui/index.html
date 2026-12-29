@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 用量总览</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AI 用量总览</h1>
+      <p id="updated" class="muted">加载中…</p>
+    </div>
+    <button id="btn-refresh" class="ghost" title="立即刷新">刷新</button>
+  </header>
+
+  <div id="suggestion" class="suggestion hidden"></div>
+
+  <main id="cards"></main>
+
+  <section class="settings">
+    <button id="btn-settings-toggle" class="ghost wide">
+      <span id="settings-toggle-label">⚙ 配置（填 API Key / Cookie）</span>
+    </button>
+    <div id="settings-body" class="hidden">
+      <p class="muted small" id="config-path"></p>
+
+      <div class="form-group">
+        <h3>通用</h3>
+        <label>轮询间隔（分钟）
+          <input type="number" id="cfg-poll" min="1" max="1440" />
+        </label>
+        <label>告警线（剩余 % 低于此值提醒）
+          <input type="number" id="cfg-alert" min="1" max="99" />
+        </label>
+      </div>
+
+      <div class="form-group">
+        <h3>ZCode（GLM Coding Plan）<input type="checkbox" id="cfg-glm-enabled" /></h3>
+        <label>API Key（Coding Plan 套餐 Key）
+          <input type="password" id="cfg-glm-key" placeholder="在 bigmodel.cn 套餐页创建" autocomplete="off" />
+        </label>
+        <label>站点
+          <select id="cfg-glm-base">
+            <option value="https://open.bigmodel.cn">bigmodel.cn（国内站）</option>
+            <option value="https://api.z.ai">api.z.ai（国际站）</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="form-group">
+        <h3>DeepSeek<input type="checkbox" id="cfg-ds-enabled" /></h3>
+        <label>API Key
+          <input type="password" id="cfg-ds-key" placeholder="platform.deepseek.com 创建" autocomplete="off" />
+        </label>
+      </div>
+
+      <div class="form-group">
+        <h3>WorkBuddy（非官方接口）<input type="checkbox" id="cfg-wb-enabled" /></h3>
+        <label>接口地址
+          <input type="text" id="cfg-wb-url" placeholder="https://www.workbuddy.cn/billing/meter/get-user-resource-summary" />
+        </label>
+        <label>请求方法
+          <select id="cfg-wb-method">
+            <option value="POST">POST</option>
+            <option value="GET">GET</option>
+          </select>
+        </label>
+        <label>Cookie（浏览器登录后从 DevTools 复制）
+          <textarea id="cfg-wb-cookie" rows="2" placeholder="粘贴整段 Cookie"></textarea>
+        </label>
+        <div class="path-grid">
+          <label>剩余积分路径 <input type="text" id="cfg-wb-rem" placeholder="data.xxx.remaining" /></label>
+          <label>总积分路径 <input type="text" id="cfg-wb-total" placeholder="data.xxx.total" /></label>
+          <label>剩余%路径（可选） <input type="text" id="cfg-wb-pct" /></label>
+        </div>
+        <p class="muted small">先用浏览器打开 workbuddy.cn → F12 → Network，找到返回积分数字的请求，把地址、Cookie 和返回 JSON 里的字段路径抄过来。</p>
+      </div>
+
+      <div class="form-group">
+        <h3>AutoClaw（抓包接口，可选）<input type="checkbox" id="cfg-ac-enabled" /></h3>
+        <label>接口地址
+          <input type="text" id="cfg-ac-url" placeholder="AutoClaw 客户端内抓包得到的积分接口" />
+        </label>
+        <label>请求方法
+          <select id="cfg-ac-method">
+            <option value="POST">POST</option>
+            <option value="GET">GET</option>
+          </select>
+        </label>
+        <label>Cookie / 请求头
+          <textarea id="cfg-ac-cookie" rows="2" placeholder="粘贴整段 Cookie"></textarea>
+        </label>
+        <div class="path-grid">
+          <label>剩余积分路径 <input type="text" id="cfg-ac-rem" /></label>
+          <label>总积分路径 <input type="text" id="cfg-ac-total" /></label>
+          <label>剩余%路径（可选） <input type="text" id="cfg-ac-pct" /></label>
+        </div>
+        <p class="muted small">抓不到接口也没关系，下方卡片里可直接手动录入剩余积分。</p>
+      </div>
+
+      <button id="btn-save" class="primary wide">保存并刷新</button>
+      <p class="muted small">Key/Cookie 只保存在本机配置文件，不会上传。</p>
+    </div>
+  </section>
+
+  <script src="app.js"></script>
+</body>
+</html>
