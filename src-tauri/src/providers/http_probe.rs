@@ -30,7 +30,12 @@ pub async fn fetch(id: &str, cfg: &HttpProbeConfig) -> ProviderReport {
             .keys()
             .any(|k| k.eq_ignore_ascii_case("content-type"));
         if has_ct {
-            req = req.body(String::from("{}"));
+            let body = cfg
+                .body_template
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("{}");
+            req = req.body(body.to_string());
         }
     }
 
@@ -41,7 +46,13 @@ pub async fn fetch(id: &str, cfg: &HttpProbeConfig) -> ProviderReport {
     let status = resp.status();
     if !status.is_success() {
         let hint = match status.as_u16() {
-            401 | 403 => "鉴权失败：Cookie 可能已过期，请从浏览器重新复制",
+            401 | 403 => {
+                if cfg.capture_mode.as_deref() == Some("session") {
+                    "会话已过期，请点击卡片上的「重新连接」登录刷新"
+                } else {
+                    "鉴权失败：Cookie 可能已过期，请重新连接或更新 Cookie"
+                }
+            }
             404 => "接口地址不存在",
             _ => "服务端错误",
         };

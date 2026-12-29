@@ -2,7 +2,7 @@
   "identifier": "default",
   "description": "Main window capabilities",
   "local": true,
-  "windows": ["main"],
+  "windows": ["main", "capture-workbuddy", "capture-autoclaw"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

@@ -14,8 +14,8 @@
 |---|---|---|---|
 | ZCode（GLM Coding Plan） | 事实标准监控接口 `/api/monitor/usage/quota/limit` | Coding Plan API Key | 5 小时窗口 + 每周窗口 + 工具月额度、重置时间全自动 |
 | DeepSeek | 官方接口 `/user/balance` | API Key | 余额全自动；消耗速率由本地历史差分算出 |
-| WorkBuddy | 非官方接口（社区逆向） | 网页登录 Cookie | 接口或 Cookie 失效时面板会提示，届时需重新粘贴 Cookie |
-| AutoClaw | 无公开接口 | 手动录入 / 抓包接口（可选） | 卡片内直接记数字；也可抓包后配置自动查 |
+| WorkBuddy | 应用内弹窗登录 + 自动捕获 | 网页登录一次（自动提取登录态） | 无需 F12 抓包；会话过期时点「重新连接」 |
+| AutoClaw | 应用内 Z.AI 统一账号登录 + 自动捕获 | 网页登录一次；或纯手动录入 | 无需 F12 抓包；始终保留手动录入兜底 |
 
 > 凭据只存本机：`~/.config/ai-usage-dock/config.json`（Windows 在 `%APPDATA%\ai-usage-dock\config.json`），不会上传到任何服务器。
 
@@ -65,7 +65,7 @@ npx tauri build      # Windows 出 NSIS 安装包；macOS 出 .app/.dmg
 
 ## 配置指引
 
-面板里点「配置」可直接填写并保存（推荐），也可直接编辑 config.json。
+ZCode / DeepSeek 在面板「高级配置」里填官方 API Key；WorkBuddy / AutoClaw 推荐走**弹窗登录向导**。所有凭据只写入本机 config.json，也可直接编辑。
 
 ### ZCode（GLM Coding Plan）
 
@@ -77,17 +77,19 @@ npx tauri build      # Windows 出 NSIS 安装包；macOS 出 .app/.dmg
 1. [platform.deepseek.com](https://platform.deepseek.com/) → API Keys 创建 Key
 2. 勾选启用、粘贴 Key。余额立即生效；消耗速率与"约可用天数"会在积累 1 天数据后出现
 
-### WorkBuddy（非官方接口）
+### WorkBuddy / AutoClaw（弹窗登录自动捕获，推荐）
 
-1. 浏览器登录 workbuddy.cn，按 F12 打开 DevTools → Network
-2. 在「个人中心 → 套餐与用量」页面里刷新，找返回积分数字的请求（如 `get-user-resource-summary`）
-3. 把 **请求地址**、**整段 Cookie** 抄到配置里；展开响应 JSON，找到"剩余积分/总积分"对应的字段路径，填成如 `data.remaining`、`data.total` 的形式（支持 `data.limits[0].remaining` 写法）
-4. Cookie 过期后接口会报 401/403，重新复制粘贴即可
+不用打开 F12、不用手抄 Cookie：
 
-### AutoClaw
+1. 在面板对应卡片点 **「连接账号」**
+2. 弹出两个窗口：左边是目标网站登录页（正常扫码 / 验证码登录），右边是常驻置顶的「连接助手」
+3. 登录后在左侧窗口打开 **「个人中心 → 套餐 / 用量 / 积分」** 页面（或点右侧「打开用量页」）
+4. 右侧会自动列出拦截到的接口和识别出的数值字段，勾选标着「剩余」的那一项，再点 **「完成连接」**
+5. 应用从持久会话直接读取完整登录态（含 HttpOnly Cookie）写入本机配置，立即开始自动轮询
 
-- **手动**（默认）：在 AutoClaw 客户端「设置 → 积分详情」看到剩余积分后，在面板卡片里输入并点「记录」
-- **自动（可选）**：AutoClaw 客户端内置网页，可用系统代理抓包工具（Charles/mitmproxy）找到积分接口后，像 WorkBuddy 一样填入配置。接口随时可能变更，失效就回退手动
+会话过期（401/403）时卡片会提示「登录态已过期」，点 **「重新连接」** 重走一遍即可；网站改版或字段变化也同样重新连接一次。详细设计与技术说明见 [docs/PLAN-login-capture.md](docs/PLAN-login-capture.md)。
+
+**手动兜底**：展开「高级配置」仍可手动填写接口地址、Cookie 和字段路径（如 `data.limits[0].remaining`）；AutoClaw 也可以在卡片里直接记录客户端看到的剩余积分。
 
 ## 项目结构
 
@@ -100,10 +102,14 @@ ai-usage-dock/
 │   │   ├── history.rs       # 数据类型 + 本地历史缓存（消耗速率来源）
 │   │   ├── font.rs          # 内嵌 5x7 点阵字体（托盘数字图标渲染）
 │   │   ├── tray.rs          # 托盘图标与菜单
+│   │   ├── session.rs       # 弹窗登录向导：注入拦截、字段发现、Cookie 提取
 │   │   └── providers/       # glm.rs / deepseek.rs / http_probe.rs + 归一化
 │   ├── tauri.conf.json
 │   └── icons/
-├── ui/                      # 面板（纯静态 HTML/CSS/JS）
+├── ui/                      # 面板 + 连接助手（capture.html，纯静态 HTML/CSS/JS）
+│   ├── index.html / app.js / style.css
+│   └── capture.html         # 登录捕获候选确认浮窗
+├── docs/PLAN-login-capture.md
 └── tools/gen-icon.cjs       # 图标生成脚本
 ```
 

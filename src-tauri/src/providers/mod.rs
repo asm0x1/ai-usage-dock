@@ -27,6 +27,9 @@ pub struct ProviderOverview {
     pub remaining_pct: Option<f64>,
     /// good | warn | danger | unknown
     pub level: String,
+    /// true when a session-captured provider returned 401/403
+    #[serde(default)]
+    pub session_expired: bool,
     pub updated_at: i64,
 }
 
@@ -54,13 +57,21 @@ pub async fn poll_all(cfg: &AppConfig) -> Vec<ProviderReport> {
     if let Some(w) = cfg.workbuddy.as_ref().filter(|w| w.enabled && !w.url.is_empty()) {
         let mut r = http_probe::fetch("workbuddy", w).await;
         r.name = "WorkBuddy".into();
-        r.source = "unofficial".into();
+        r.source = if w.capture_mode.as_deref() == Some("session") {
+            "session".into()
+        } else {
+            "unofficial".into()
+        };
         reports.push(r);
     }
     if let Some(a) = cfg.autoclaw.as_ref().filter(|a| a.enabled && !a.url.is_empty()) {
         let mut r = http_probe::fetch("autoclaw", a).await;
         r.name = "AutoClaw".into();
-        r.source = "unofficial".into();
+        r.source = if a.capture_mode.as_deref() == Some("session") {
+            "session".into()
+        } else {
+            "unofficial".into()
+        };
         reports.push(r);
     }
 
@@ -171,6 +182,11 @@ pub fn build_overview(reports: &[ProviderReport], cfg: &AppConfig) -> Overview {
             days_left,
             remaining_pct,
             level,
+            session_expired: r
+                .error
+                .as_deref()
+                .map(|e| e.contains("会话已过期"))
+                .unwrap_or(false),
             updated_at: r.updated_at,
         });
     }

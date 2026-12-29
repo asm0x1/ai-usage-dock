@@ -21,7 +21,7 @@
 
   <section class="settings">
     <button id="btn-settings-toggle" class="ghost wide">
-      <span id="settings-toggle-label">⚙ 配置（填 API Key / Cookie）</span>
+      <span id="settings-toggle-label">⚙ 高级配置（API Key / 手动填 Cookie）</span>
     </button>
     <div id="settings-body" class="hidden">
       <p class="muted small" id="config-path"></p>
@@ -75,7 +75,7 @@
           <label>总积分路径 <input type="text" id="cfg-wb-total" placeholder="data.xxx.total" /></label>
           <label>剩余%路径（可选） <input type="text" id="cfg-wb-pct" /></label>
         </div>
-        <p class="muted small">先用浏览器打开 workbuddy.cn → F12 → Network，找到返回积分数字的请求，把地址、Cookie 和返回 JSON 里的字段路径抄过来。</p>
+        <p class="muted small">推荐：直接点上方卡片里的「连接账号」，在弹窗内登录自动捕获，无需手动填写。此处仅作为高级手动兜底。</p>
       </div>
 
       <div class="form-group">
@@ -97,7 +97,7 @@
           <label>总积分路径 <input type="text" id="cfg-ac-total" /></label>
           <label>剩余%路径（可选） <input type="text" id="cfg-ac-pct" /></label>
         </div>
-        <p class="muted small">抓不到接口也没关系，下方卡片里可直接手动录入剩余积分。</p>
+        <p class="muted small">推荐：点卡片里的「连接账号」用 Z.AI 统一账号网页登录自动捕获；抓不到接口也没关系，卡片里可直接手动录入。</p>
       </div>
 
       <button id="btn-save" class="primary wide">保存并刷新</button>

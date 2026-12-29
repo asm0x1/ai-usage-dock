@@ -34,6 +34,21 @@
   - **结论：默认 WebView 会话执行器，原生 HTTP 作为已验证可拿 Cookie 时的优化路径**
 - **AutoClaw 登录入口**：需调研其账号体系是否有网页登录域（智谱 SSO），以及积分接口网页可达性；若只能靠桌面客户端 token 流程，则 AutoClaw 保留手动录入，向导只覆盖 WorkBuddy
 
+### 2.4 P0 验证结论（2026-12-29，已通过）
+
+对本机 Tauri 2.13.1 / wry 0.58.2 源码逐项核对，结论如下：
+
+| 验证项 | 结论 |
+|---|---|
+| 持久会话目录 | `WebviewWindowBuilder::data_directory`（Windows 生效）；macOS WKWebView 不支持该参数，改用 `data_store_identifier`（macOS 14+），失败自动降级共享 profile |
+| 注入拦截脚本 | `initialization_script` 在页面脚本前执行，不受站点 CSP 限制；同时 hook `fetch` 与 `XMLHttpRequest`，拦截结果经 Tauri IPC 回传 Rust |
+| Cookie 读取 | `WebviewWindow::cookies_for_url` 返回含 HttpOnly/Secure 的完整 Cookie，Windows/macOS 均支持；必须在 `async` 命令中调用以避开 WebView2 死锁 |
+| AutoClaw 登录域 | 官方文档确认 AutoClaw 已接入 **Z.AI 统一账号体系**（与 BigModel / ZCode 共用手机号登录），官网 `autoclaw.zhipuai.cn` 可作网页登录入口 → 复用同一套向导 |
+
+**路线优化**：既然可以直接从持久 WebView 读出完整 Cookie（含 HttpOnly），轮询阶段**不必再每次静默拉起隐藏 WebView**——改为把捕获到的 URL / 请求体模板 / 字段路径 / Cookie 写入 `config.json`，继续复用原生 `http_probe` 定时请求。资源占用更低、实现更简单，且 Cookie 过期时点「重新连接」即可刷新。
+
+**窗口形态**：登录窗（直接加载目标站，避免 iframe 被 `X-Frame-Options` 拒绝）＋ 常驻置顶的「连接助手」小窗（展示实时捕获的接口候选与字段勾选），二者协同完成向导。
+
 ### 2.3 配置结构变更
 
 ```jsonc
@@ -50,11 +65,11 @@
 
 | 阶段 | 内容 | 产出/验收 |
 |---|---|---|
-| **P0 技术验证**（0.5 天） | ① wry/Tauri WebView 持久化 user-data-dir + initialization_script 注入在本机跑通；② 拦截脚本能否稳定捕获 fetch/XHR；③ cookies API 跨平台能力确认；④ AutoClaw 网页登录域调研 | 一个最小 demo：弹窗登录 workbuddy.cn，控制台打印捕获到的接口 |
-| **P1 WorkBuddy 向导 MVP**（1-2 天） | 向导窗口 + 拦截捕获 + 候选确认 UI + 路径写入配置 + WebView 会话执行器接入轮询 | 全流程走通：登录→勾选→面板出数 |
-| **P2 会话健壮性**（0.5 天） | 过期检测（401/403）→ 卡片"重新连接"入口；隐藏执行窗口的静默拉起与退出；登录页导航辅助 | 断网/Cookie 失效/网站改版三种场景可用 |
-| **P3 AutoClaw 接入**（0.5-1 天，依赖 P0④ 结论） | 有网页登录 → 复用向导；没有 → 手动录入体验优化（唤起客户端+快捷记录） | AutoClaw 两条路径择一落地 |
-| **P4 收尾** | README 更新、两平台回归、UI 文案 | 提交 + 云端构建出包 |
+| **P0 技术验证**（0.5 天）✅ | ① wry/Tauri WebView 持久化 user-data-dir + initialization_script 注入；② fetch/XHR 拦截；③ cookies API 跨平台能力；④ AutoClaw 网页登录域调研 | 见 2.4 验证结论 |
+| **P1 向导 MVP**（1-2 天）✅ | 登录窗 + 连接助手浮窗 + 字段打分发现 + 勾选确认 + Cookie 写入配置 + 原生轮询 | `src/session.rs`、`ui/capture.html`、配置结构扩展 |
+| **P2 会话健壮性**（0.5 天）✅ | 401/403 → `session_expired` → 卡片「重新连接」；登录页导航辅助；独立 profile 失败降级 | 原「隐藏执行窗口」因改为 Cookie 提取方案而取消 |
+| **P3 AutoClaw 接入**（0.5-1 天）✅ | 已确认 Z.AI 统一账号网页登录域，复用同一向导；保留手动录入兜底 | `login_url = https://autoclaw.zhipuai.cn/` |
+| **P4 收尾** ✅ | README 更新、cargo check/build 通过、Windows 桌面冒烟验证（登录窗＋连接助手浮窗＋独立 profile）、git 提交 | 已落地 |
 
 ## 四、风险与对策
 

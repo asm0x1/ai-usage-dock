@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>账号连接助手</title>
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    body { padding: 12px 14px 16px; display: flex; flex-direction: column; min-height: 100vh; }
+    .cap-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .cap-head h1 { font-size: 14px; margin: 0; }
+    .steps { margin: 0 0 10px; padding: 9px 12px 9px 26px; background: var(--card); border: 1px solid var(--border);
+             border-radius: 9px; font-size: 11px; color: var(--muted); }
+    .steps li { margin-bottom: 3px; }
+    .steps li:last-child { margin-bottom: 0; }
+    .toolbar { display: flex; gap: 6px; margin-bottom: 8px; }
+    .toolbar button { flex: 1; font-size: 12px; padding: 5px 8px; }
+    .status { font-size: 11px; color: var(--muted); padding: 6px 0; }
+    .status.live { color: var(--good); }
+    #list { flex: 1; overflow-y: auto; min-height: 120px; }
+    .cap-item { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; margin-bottom: 8px; }
+    .cap-item.active { border-color: var(--accent); }
+    .cap-url { font: 11px/1.4 ui-monospace, Consolas, monospace; color: var(--fg); word-break: break-all; }
+    .cap-meta { font-size: 10px; color: var(--muted); margin-bottom: 6px; display: flex; gap: 6px; align-items: center; }
+    .badge { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--track); color: var(--muted); }
+    .badge.ok { background: color-mix(in srgb, var(--good) 15%, var(--card)); color: var(--good); }
+    .badge.err { background: color-mix(in srgb, var(--danger) 15%, var(--card)); color: var(--danger); }
+    .fields { display: grid; gap: 3px; max-height: 150px; overflow-y: auto; }
+    .field { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 2px 4px; border-radius: 5px; cursor: pointer; }
+    .field:hover { background: var(--track); }
+    .field input { accent-color: var(--accent); margin: 0; }
+    .field .path { font-family: ui-monospace, Consolas, monospace; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .field .val { color: var(--muted); }
+    .role { font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--track); color: var(--muted); }
+    .role.remaining { background: color-mix(in srgb, var(--good) 16%, var(--card)); color: var(--good); }
+    .role.pct { background: color-mix(in srgb, var(--info) 16%, var(--card)); color: var(--info); }
+    .role.total, .role.used { background: color-mix(in srgb, var(--warn) 16%, var(--card)); color: var(--warn); }
+    .cap-foot { border-top: 1px solid var(--border); padding-top: 9px; margin-top: 8px; }
+    .cap-foot label { margin-bottom: 6px; font-size: 11px; }
+    .cap-foot input { padding: 5px 7px; font-size: 11px; }
+    .err-banner { background: color-mix(in srgb, var(--danger) 12%, var(--card)); color: var(--danger);
+                  border-radius: 7px; padding: 7px 9px; font-size: 11px; margin-bottom: 8px; }
+    .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); margin-right: 5px; }
+  </style>
+</head>
+<body>
+  <div class="cap-head">
+    <h1 id="title">账号连接助手</h1>
+    <button id="btn-close" title="关闭向导">✕</button>
+  </div>
+
+  <ol class="steps">
+    <li>在左侧<strong>登录窗口</strong>正常登录（扫码 / 验证码）</li>
+    <li>登录后打开网站里的<strong>「套餐 / 用量 / 积分」</strong>页面</li>
+    <li>下方会自动出现捕获的接口，勾选<strong>「剩余」</strong>字段，点完成连接</li>
+  </ol>
+
+  <div class="toolbar">
+    <button id="btn-goto">打开用量页 →</button>
+    <button id="btn-clear">清空捕获</button>
+  </div>
+
+  <div id="status" class="status"><span class="spin"></span>等待登录与页面请求…</div>
+  <div id="err" class="err-banner hidden"></div>
+  <div id="list"></div>
+
+  <div class="cap-foot">
+    <label>总量字段路径（可选，用来算剩余百分比）
+      <input type="text" id="total-path" placeholder="自动从同一接口推荐" />
+    </label>
+    <label>剩余百分比路径（可选，若接口直接给了百分比）
+      <input type="text" id="pct-path" placeholder="如 data.remainingPct" />
+    </label>
+    <button id="btn-finish" class="primary wide">完成连接</button>
+  </div>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+
+    let providerId = "workbuddy";
+    let items = [];
+    let selectedItemId = null;
+    let selectedPath = "";
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const shortUrl = (u) => u.length > 78 ? u.slice(0, 75) + "..." : u;
+
+    const ROLE_TEXT = {
+      remaining: "剩余", pct: "百分比", total: "总量", used: "已用", other: "数值", ignore: "数值"
+    };
+
+    function setError(msg) {
+      const el = $("err");
+      if (msg) { el.textContent = msg; el.classList.remove("hidden"); }
+      else el.classList.add("hidden");
+    }
+
+    function bestRole(list, role) {
+      return list.filter((c) => c.role === role).sort((a, b) => b.score - a.score)[0];
+    }
+
+    function render() {
+      $("status").innerHTML = items.length
+        ? `<span class="spin"></span>已捕获 ${items.length} 条接口响应，选择一条里的剩余字段`
+        : `<span class="spin"></span>等待登录与页面请求…（可点「打开用量页」触发）`;
+      $("status").classList.toggle("live", items.length > 0);
+
+      if (!items.length) {
+        $("list").innerHTML = '<p class="muted small">还没有捕获到含积分/额度字段的 JSON 响应。<br/>在左侧窗口点开套餐或用量页面即可自动捕获。</p>';
+        $("btn-finish").disabled = true;
+        return;
+      }
+      $("btn-finish").disabled = false;
+
+      // keep selection valid
+      if (!items.some((i) => i.id === selectedItemId)) {
+        const first = items[0];
+        selectedItemId = first.id;
+        selectedPath = (bestRole(first.candidates, "remaining") || first.candidates[0]).path;
+        autoFillAux(first);
+      }
+
+      $("list").innerHTML = items.map((it) => {
+        const checked = it.id === selectedItemId;
+        const rows = it.candidates.map((c) => `
+          <label class="field">
+            <input type="radio" name="fld-${it.id}" data-item="${it.id}" data-path="${esc(c.path)}"
+                   ${checked && c.path === selectedPath ? "checked" : ""} />
+            <span class="role ${esc(c.role)}">${ROLE_TEXT[c.role] || "数值"}</span>
+            <span class="path" title="${esc(c.path)}">${esc(c.path)}</span>
+            <span class="val">${esc(c.value)}</span>
+          </label>`).join("");
+        return `<div class="cap-item ${checked ? "active" : ""}">
+          <div class="cap-meta">
+            <span class="badge">${esc(it.method)}</span>
+            <span class="badge ${it.status < 400 ? "ok" : "err"}">${it.status}</span>
+            <span>${new Date(it.captured_at).toLocaleTimeString()}</span>
+          </div>
+          <div class="cap-url" title="${esc(it.url)}">${esc(shortUrl(it.url))}</div>
+          <div class="fields">${rows}</div>
+        </div>`;
+      }).join("");
+
+      document.querySelectorAll('input[type="radio"]').forEach((r) =>
+        r.addEventListener("change", () => {
+          selectedItemId = Number(r.dataset.item);
+          selectedPath = r.dataset.path;
+          const it = items.find((x) => x.id === selectedItemId);
+          if (it) autoFillAux(it);
+          render();
+        })
+      );
+    }
+
+    function autoFillAux(item) {
+      const total = bestRole(item.candidates, "total");
+      const pct = bestRole(item.candidates, "pct");
+      $("total-path").value = total ? total.path : "";
+      $("pct-path").value = pct ? pct.path : "";
+    }
+
+    async function refreshCaptures() {
+      items = await invoke("get_captures", { provider_id: providerId });
+      render();
+    }
+
+    window.addEventListener("DOMContentLoaded", async () => {
+      providerId = await invoke("current_wizard_provider");
+      $("title").textContent = (providerId === "autoclaw" ? "AutoClaw" : "WorkBuddy") + " · 账号连接助手";
+      await refreshCaptures();
+
+      await listen("capture-updated", (e) => {
+        if (e.payload.providerId === providerId) {
+          items = e.payload.items || [];
+          render();
+        }
+      });
+
+      $("btn-close").addEventListener("click", () => invoke("close_wizard", { provider_id: providerId }));
+      $("btn-clear").addEventListener("click", async () => {
+        selectedItemId = null;
+        selectedPath = "";
+        await invoke("clear_captures", { provider_id: providerId });
+        setError("");
+      });
+      $("btn-goto").addEventListener("click", async () => {
+        try {
+          const st = await invoke("wizard_status", { provider_id: providerId });
+          await invoke("wizard_goto", { provider_id: providerId, url: st.usageUrl });
+        } catch (err) { setError(String(err)); }
+      });
+      $("btn-finish").addEventListener("click", async () => {
+        setError("");
+        const btn = $("btn-finish");
+        btn.disabled = true;
+        btn.textContent = "正在读取登录态…";
+        try {
+          const res = await invoke("finish_wizard", {
+            provider_id: providerId,
+            item_id: selectedItemId,
+            remaining_path: selectedPath,
+            total_path: $("total-path").value.trim() || null,
+            remaining_pct_path: $("pct-path").value.trim() || null,
+          });
+          btn.textContent = `连接成功 ✓ (${res.cookieCount} 项登录态)`;
+        } catch (err) {
+          setError(String(err));
+          btn.disabled = false;
+          btn.textContent = "完成连接";
+        }
+      });
+    });
+  </script>
+</body>
+</html>

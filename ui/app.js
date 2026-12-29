@@ -14,13 +14,15 @@ const META = {
   },
   workbuddy: {
     name: "WorkBuddy",
-    sub: "腾讯 · 非官方接口",
+    sub: "腾讯 · 弹窗登录自动捕获",
     link: "https://www.workbuddy.cn/",
+    wizard: true,
   },
   autoclaw: {
     name: "AutoClaw",
-    sub: "智谱 AutoGLM",
+    sub: "智谱 · Z.AI 账号自动捕获",
     link: "https://autoclaw.zhipuai.cn/",
+    wizard: true,
   },
 };
 const ORDER = ["glm_zcode", "deepseek", "workbuddy", "autoclaw"];
@@ -75,7 +77,7 @@ function render() {
 
   if (!ov) {
     cards.innerHTML =
-      '<div class="empty">暂无数据。<br/>点击下方「配置」填入各工具的 API Key / Cookie。</div>';
+      '<div class="empty">暂无数据。<br/>点击下方卡片「连接账号」弹窗登录自动捕获，或在高级配置里填 API Key。</div>';
     sug.classList.add("hidden");
     $("updated").textContent = "等待首次数据采集…";
     return;
@@ -107,12 +109,17 @@ function renderCard(id, p) {
   if (!p) {
     return `<div class="card">
       <div class="card-head"><span class="card-name">${meta.name}<span class="card-sub">${esc(meta.sub)}</span></span><span class="level unknown">未配置</span></div>
-      <p class="meta-line">在下方「配置」里开启并填入凭据后自动采集。</p>
+      ${meta.wizard
+        ? `<p class="meta-line">点「连接账号」在弹窗内登录并自动捕获用量接口，不用 F12 / 手抄 Cookie。</p>
+           <div class="actions"><button class="btn-connect primary" data-wizard="${id}">连接账号</button></div>`
+        : `<p class="meta-line">在下方「高级配置」里开启并填入 API Key 后自动采集。</p>`}
     </div>`;
   }
 
   let body = "";
-  if (!p.ok) {
+  if (p.session_expired) {
+    body = `<p class="err-line">登录态已过期，点下方「重新连接」在弹窗内重新登录即可恢复。</p>`;
+  } else if (!p.ok) {
     body = `<p class="err-line">${esc(p.error || "请求失败")}</p>`;
   } else if (p.kind === "balance") {
     const cur = p.currency || "¥";
@@ -161,8 +168,14 @@ function renderCard(id, p) {
   const lvlText =
     lvl === "good" ? "充足" : lvl === "warn" ? "偏低" : lvl === "danger" ? "紧张" : "无数据";
   const srcTag =
-    p.source === "official" ? "官方接口" : p.source === "unofficial" ? "非官方接口" : "手动";
+    p.source === "official" ? "官方接口" :
+    p.source === "session" ? "已连接 · 自动捕获" :
+    p.source === "unofficial" ? "手动接口" : "手动录入";
+  const connect = meta.wizard
+    ? `<button class="btn-connect ${p.source === "session" ? "" : "primary"}" data-wizard="${id}">${p.source === "session" ? "重新连接" : "连接账号"}</button>`
+    : "";
   const actions = `<div class="actions">
+    ${connect}
     <button class="open-link" data-url="${esc(meta.link)}">在官网查看 →</button>
   </div>`;
 
@@ -178,6 +191,23 @@ function renderCard(id, p) {
 function bindCardActions() {
   document.querySelectorAll(".open-link").forEach((b) =>
     b.addEventListener("click", () => invoke("open_link", { url: b.dataset.url }))
+  );
+  document.querySelectorAll("[data-wizard]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      const old = b.textContent;
+      b.textContent = "正在打开…";
+      try {
+        await invoke("open_wizard", { provider_id: b.dataset.wizard });
+      } catch (err) {
+        console.error(err);
+        b.textContent = "打开失败";
+        setTimeout(() => (b.textContent = old), 1800);
+        return;
+      }
+      b.disabled = false;
+      b.textContent = old;
+    })
   );
   const saveBtn = $("btn-ac-save");
   if (saveBtn) {
@@ -252,6 +282,7 @@ async function saveConfigFromForm() {
       api_key: $("cfg-ds-key").value.trim(),
     },
     workbuddy: {
+      ...(prev.workbuddy || {}),
       enabled: $("cfg-wb-enabled").checked,
       name: "WorkBuddy",
       method: $("cfg-wb-method").value,
@@ -260,11 +291,10 @@ async function saveConfigFromForm() {
       remaining_path: $("cfg-wb-rem").value.trim() || null,
       total_path: $("cfg-wb-total").value.trim() || null,
       remaining_pct_path: $("cfg-wb-pct").value.trim() || null,
-      reset_path: null,
       unit_label: "积分",
-      note: null,
     },
     autoclaw: {
+      ...(prev.autoclaw || {}),
       enabled: $("cfg-ac-enabled").checked,
       name: "AutoClaw",
       method: $("cfg-ac-method").value,
@@ -273,9 +303,7 @@ async function saveConfigFromForm() {
       remaining_path: $("cfg-ac-rem").value.trim() || null,
       total_path: $("cfg-ac-total").value.trim() || null,
       remaining_pct_path: $("cfg-ac-pct").value.trim() || null,
-      reset_path: null,
       unit_label: "积分",
-      note: null,
     },
     autoclaw_manual: prev.autoclaw_manual || { enabled: true },
   };
@@ -305,7 +333,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     $("settings-body").classList.toggle("hidden");
     const hidden = $("settings-body").classList.contains("hidden");
     $("settings-toggle-label").textContent = hidden
-      ? "⚙ 配置（填 API Key / Cookie）"
+      ? "⚙ 高级配置（API Key / 手动填 Cookie）"
       : "▲ 收起配置";
   });
   $("btn-save").addEventListener("click", saveConfigFromForm);
@@ -318,5 +346,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   await listen("overview-updated", (e) => {
     currentOverview = e.payload;
     render();
+  });
+
+  await listen("wizard-finished", async () => {
+    await loadConfigIntoForm();
+    await refresh();
   });
 });

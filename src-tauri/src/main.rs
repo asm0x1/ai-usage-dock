@@ -4,6 +4,7 @@ mod config;
 mod font;
 mod history;
 mod providers;
+mod session;
 mod tray;
 
 use std::collections::HashMap;
@@ -23,6 +24,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
+        .manage(session::SessionState::default())
         .invoke_handler(tauri::generate_handler![
             get_overview,
             refresh_now,
@@ -30,7 +32,16 @@ fn main() {
             save_config,
             set_manual_value,
             get_config_path,
-            open_link
+            open_link,
+            push_capture,
+            open_wizard,
+            close_wizard,
+            wizard_goto,
+            wizard_status,
+            get_captures,
+            clear_captures,
+            finish_wizard,
+            current_wizard_provider
         ])
         .setup(|app| {
             config::debug_log("setup entered");
@@ -53,8 +64,11 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // keep running in tray; closing the panel just hides it
+                // keep running in tray; closing the main panel just hides it
                 let _ = api.prevent_close();
                 let _ = window.hide();
             }
@@ -185,4 +199,87 @@ fn open_link(app: AppHandle<Wry>, url: String) -> Result<(), String> {
     app.opener()
         .open_url(url.as_str(), None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+// ---------- login-capture wizard commands ----------
+
+#[tauri::command]
+fn current_wizard_provider(window: tauri::Window) -> String {
+    window
+        .label()
+        .trim_start_matches("capture-")
+        .to_string()
+}
+
+#[tauri::command]
+fn push_capture(
+    app: AppHandle<Wry>,
+    state: State<session::SessionState>,
+    provider_id: String,
+    item: session::RawCapture,
+) {
+    session::push_capture(&app, &state, provider_id, item);
+}
+
+#[tauri::command]
+fn open_wizard(
+    app: AppHandle<Wry>,
+    state: State<session::SessionState>,
+    provider_id: String,
+) -> Result<(), String> {
+    session::open_wizard(&app, &state, provider_id)
+}
+
+#[tauri::command]
+fn close_wizard(app: AppHandle<Wry>, provider_id: String) {
+    session::close_wizard(&app, &provider_id);
+}
+
+#[tauri::command]
+fn wizard_goto(app: AppHandle<Wry>, provider_id: String, url: String) -> Result<(), String> {
+    session::wizard_goto(&app, &provider_id, url)
+}
+
+#[tauri::command]
+fn wizard_status(app: AppHandle<Wry>, provider_id: String) -> serde_json::Value {
+    session::wizard_status(&app, &provider_id)
+}
+
+#[tauri::command]
+fn get_captures(
+    state: State<session::SessionState>,
+    provider_id: String,
+) -> Vec<session::CaptureItem> {
+    session::get_captures(&state, &provider_id)
+}
+
+#[tauri::command]
+fn clear_captures(
+    app: AppHandle<Wry>,
+    state: State<session::SessionState>,
+    provider_id: String,
+) {
+    session::clear_captures(&app, &state, &provider_id);
+}
+
+#[tauri::command]
+async fn finish_wizard(
+    app: AppHandle<Wry>,
+    state: State<'_, session::SessionState>,
+    provider_id: String,
+    item_id: usize,
+    remaining_path: String,
+    total_path: Option<String>,
+    remaining_pct_path: Option<String>,
+) -> Result<serde_json::Value, String> {
+    session::finish_wizard(
+        &app,
+        &state,
+        provider_id,
+        item_id,
+        remaining_path,
+        total_path,
+        remaining_pct_path,
+    )
+    .await
 }

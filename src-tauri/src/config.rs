@@ -60,6 +60,21 @@ pub struct HttpProbeConfig {
     /// comment shown in the panel
     #[serde(default)]
     pub note: Option<String>,
+    /// "session" (connected via in-app login wizard) | "legacy_cookie" (manual)
+    #[serde(default)]
+    pub capture_mode: Option<String>,
+    /// persistent WebView profile name; defaults to the provider id
+    #[serde(default)]
+    pub session_profile: Option<String>,
+    /// login entry page opened by the wizard
+    #[serde(default)]
+    pub login_url: Option<String>,
+    /// epoch-ms when the session cookie was captured
+    #[serde(default)]
+    pub session_updated_at: Option<i64>,
+    /// exact request body captured during login, replayed on polling
+    #[serde(default)]
+    pub body_template: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -174,14 +189,10 @@ pub fn ensure_created() {
             name: Some("WorkBuddy".into()),
             method: Some("POST".into()),
             url: "https://www.workbuddy.cn/billing/meter/get-user-resource-summary".into(),
-            headers: {
-                let mut h = HashMap::new();
-                h.insert("Content-Type".into(), "application/json".into());
-                h.insert("Cookie".into(), "<paste browser cookie here>".into());
-                h
-            },
+            headers: HashMap::new(),
             unit_label: Some("积分".into()),
-            note: Some("非官方接口：需从浏览器复制 Cookie；字段路径请在 DevTools 里看返回结构后填写".into()),
+            note: Some("推荐点击卡片上的「连接账号」弹窗登录自动捕获；也可在高级配置里手动填 Cookie".into()),
+            login_url: Some("https://www.workbuddy.cn/".into()),
             ..Default::default()
         }),
         autoclaw: Some(HttpProbeConfig {
@@ -191,7 +202,8 @@ pub fn ensure_created() {
             url: String::new(),
             headers: HashMap::new(),
             unit_label: Some("积分".into()),
-            note: Some("AutoClaw 无公开接口：可在客户端抓包后把积分接口填到这里，或使用手动录入".into()),
+            note: Some("推荐点击卡片上的「连接账号」用 Z.AI 统一账号登录自动捕获；或手动录入积分".into()),
+            login_url: Some("https://autoclaw.zhipuai.cn/".into()),
             ..Default::default()
         }),
         autoclaw_manual: Some(ManualConfig {
