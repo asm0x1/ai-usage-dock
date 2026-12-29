@@ -85,4 +85,11 @@
 
 - 不做全自动"无人值守登录"（不碰账号密码代填）
 - 不做抓包代理/系统级 MITM（保持应用内嵌方案，避免杀软误报）
-- GLM/DeepSeek 走官方 Key，不进本向导
+- GLM 走官方 Coding Plan Key；DeepSeek 余额走官方 API Key，仅「今日用量」的网页登录态（Bearer Token）复用本向导抓取
+## 六、实施补充（2026-12-29 修复鉴权失败）
+
+- **根因**：WorkBuddy 服务端按登录时的浏览器请求头指纹（User-Agent / Origin / Referer）绑定会话；只回放 Cookie 会返回 401 `invalid_token`。reqwest 默认 UA 必然失败。
+- **捕获**：注入脚本同时记录 fetch/XHR 请求头（含 `x-client-platform`）、`navigator.userAgent`、`location.href`，相对 URL 绝对化；`fetch` 用访问器属性兜底防止被页面后续覆盖，XHR 覆写 `open/send/setRequestHeader`。
+- **跨源上报**：登录窗口加载的是外部站点，Tauri v2 默认拒绝远程页面调用 app 命令（`Command … not allowed by ACL`）。注入脚本改为 `plugin:event|emit` 发 `aidock-capture` 事件，Rust 在 `setup` 里 `listen` 后转给 `session::push_capture`；`capabilities/remote-capture.json` 只对白名单域名 + `wizard-*` 窗口开放 `core:event:default`。
+- **保存前复核**：`finish_wizard` 先按捕获到的请求头（页面 JS 头 + UA + Origin + Referer + Accept + Content-Type + Cookie）发原生请求，通过才写 config；失败把服务端 `msg` 拼进提示并保持向导打开。
+- **提醒**：`open_wizard` 必须用 `async` 命令，否则在主线程建 WebView2 会死锁；前端 `invoke` 参数名一律 camelCase（`providerId` 等）。

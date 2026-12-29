@@ -12,10 +12,10 @@
       {
         "label": "main",
         "title": "AI 用量总览",
-        "width": 460,
-        "height": 700,
-        "minWidth": 420,
-        "minHeight": 500,
+        "width": 480,
+        "height": 840,
+        "minWidth": 430,
+        "minHeight": 520,
         "resizable": true,
         "visible": false,
         "center": true

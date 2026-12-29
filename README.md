@@ -7,14 +7,16 @@
 - 每个工具独立采集，一个挂了不影响其他；面板底部自动给出"建议优先用哪个"
 - 剩余低于告警线（默认 20%）时发系统通知
 - 关闭面板窗口只是隐藏，程序常驻托盘；从托盘菜单「退出」才真正退出
+- **Agent 状态卡**：实时显示 ZCode 会话正在思考 / 执行工具（工具名 + Bash 命令或 Edit 文件名）/ 等待授权 / 思考完成 / 空闲；不在执行时显示所属项目名
+- 深色/浅色主题自适应，卡片按剩余比例变色，100% 时数字标红
 
 ## 支持的工具与数据来源
 
 | 工具 | 数据来源 | 需要的凭据 | 说明 |
 |---|---|---|---|
-| ZCode（GLM Coding Plan） | 事实标准监控接口 `/api/monitor/usage/quota/limit` | Coding Plan API Key | 5 小时窗口 + 每周窗口 + 工具月额度、重置时间全自动 |
-| DeepSeek | 官方接口 `/user/balance` | API Key | 余额全自动；消耗速率由本地历史差分算出 |
-| WorkBuddy | 应用内弹窗登录 + 自动捕获 | 网页登录一次（自动提取登录态） | 无需 F12 抓包；会话过期时点「重新连接」 |
+| ZCode（GLM Coding Plan） | 事实标准监控接口 `/api/monitor/usage/quota/limit` | Coding Plan API Key | 滚动（5 小时窗口）/ 每周 / 每月三档用量（百分比 + 距重置倒计时/重置时间）；套餐未返回的窗口显示 `--` |
+| DeepSeek | 官方接口 `/user/balance` + 平台用量接口 | API Key + 平台网页登录态 | 账户余额（低于 5 元变红）；今日请求数 / 今日 Tokens 需在向导里登录 platform.deepseek.com 抓取 Bearer Token |
+| WorkBuddy | 应用内弹窗登录 + 自动捕获 | 网页登录一次（自动提取登录态与请求头指纹） | 无需 F12 抓包；会话过期时点「重新连接」 |
 | AutoClaw | 应用内 Z.AI 统一账号登录 + 自动捕获 | 网页登录一次；或纯手动录入 | 无需 F12 抓包；始终保留手动录入兜底 |
 
 > 凭据只存本机：`~/.config/ai-usage-dock/config.json`（Windows 在 `%APPDATA%\ai-usage-dock\config.json`），不会上传到任何服务器。
@@ -76,6 +78,14 @@ ZCode / DeepSeek 在面板「高级配置」里填官方 API Key；WorkBuddy / A
 
 1. [platform.deepseek.com](https://platform.deepseek.com/) → API Keys 创建 Key
 2. 勾选启用、粘贴 Key。余额立即生效；消耗速率与"约可用天数"会在积累 1 天数据后出现
+3. 今日请求数 / 今日 Tokens：在面板 DeepSeek 卡片点 **「连接账号」**，在弹出的 `platform.deepseek.com` 窗口里登录（扫码/账号密码），助手捕获到 `Authorization: Bearer …` 后点「完成连接」。登录态失效时卡片会提示「网页登录态已失效，请重新连接」
+
+### Agent 状态卡（ZCode 钩子）
+
+1. 面板顶部 Agent 卡点击 **「安装 ZCode 钩子」**（写入 `~/.zcode/cli/config.json`，会先备份原配置；也可随时「卸载钩子」还原）
+2. 钩子脚本 `aidock-zcode-hook.py` 在 ZCode 会话事件（UserPromptSubmit / PreToolUse / PostToolUse / PostToolUseFailure / PermissionRequest / Stop）发生时，通过本机 UDP `127.0.0.1:18788` 上报给挂件
+3. 状态映射：思考中 → `thinking`；工具执行 → `tool`（显示工具名与 Bash 命令 / Edit 文件名）；等待授权 → `waiting`；一轮结束 → `done`；无会话 → `idle`。空闲时显示最近会话所属项目名
+4. 钩子需要本机 Python 3（优先使用 `%LOCALAPPDATA%\Programs\Python\Python*`、`C:\Python*` 等稳定安装路径）
 
 ### WorkBuddy / AutoClaw（弹窗登录自动捕获，推荐）
 
@@ -88,6 +98,8 @@ ZCode / DeepSeek 在面板「高级配置」里填官方 API Key；WorkBuddy / A
 5. 应用从持久会话直接读取完整登录态（含 HttpOnly Cookie）写入本机配置，立即开始自动轮询
 
 会话过期（401/403）时卡片会提示「登录态已过期」，点 **「重新连接」** 重走一遍即可；网站改版或字段变化也同样重新连接一次。详细设计与技术说明见 [docs/PLAN-login-capture.md](docs/PLAN-login-capture.md)。
+
+> **为什么之前会提示「鉴权失败」？** WorkBuddy 服务端把登录态绑定在登录时的浏览器请求头指纹上（User-Agent / Origin / Referer）。只回放 Cookie 会被判 401 `invalid_token`。现在注入脚本会同时捕获页面 `fetch`/XHR 的请求头、UA 与页面地址，向导点「完成连接」时**先用原生请求复核通过才保存**，调用失败会直接给出服务端原因并保持向导打开。
 
 **手动兜底**：展开「高级配置」仍可手动填写接口地址、Cookie 和字段路径（如 `data.limits[0].remaining`）；AutoClaw 也可以在卡片里直接记录客户端看到的剩余积分。
 
@@ -102,8 +114,11 @@ ai-usage-dock/
 │   │   ├── history.rs       # 数据类型 + 本地历史缓存（消耗速率来源）
 │   │   ├── font.rs          # 内嵌 5x7 点阵字体（托盘数字图标渲染）
 │   │   ├── tray.rs          # 托盘图标与菜单
-│   │   ├── session.rs       # 弹窗登录向导：注入拦截、字段发现、Cookie 提取
+│   │   ├── session.rs       # 弹窗登录向导：注入拦截、字段发现、请求头/Cookie 提取与复核
+│   │   ├── agent.rs         # Agent 状态机 + UDP 上报监听 + ZCode 钩子安装/卸载
+│   │   ├── hooks/aidock-zcode-hook.py  # 内嵌到二进制的 ZCode 钩子脚本
 │   │   └── providers/       # glm.rs / deepseek.rs / http_probe.rs + 归一化
+│   ├── capabilities/        # default.json（本地窗口）/ remote-capture.json（登录向导页面事件上报）
 │   ├── tauri.conf.json
 │   └── icons/
 ├── ui/                      # 面板 + 连接助手（capture.html，纯静态 HTML/CSS/JS）
@@ -121,5 +136,7 @@ ai-usage-dock/
 ## 已知限制
 
 - GLM 团队版套餐 Key 需要额外的组织/项目请求头，暂不支持
+- GLM 部分套餐（如 LITE）只返回滚动/每周两档窗口，没有每月额度；此时「每月用量」显示 `--` 并注明当前套餐未返回该窗口
 - WorkBuddy/AutoClaw 非官方接口不保证长期有效，失效时工具会明确提示而不是瞎猜
+- DeepSeek 今日请求数/Tokens 依赖 platform.deepseek.com 网页登录态（未登录时显示「未连接」，余额不受影响）
 - 深度用量明细（按任务/模型）仍需到各平台官网导出，本工具只做"剩余额度"监控

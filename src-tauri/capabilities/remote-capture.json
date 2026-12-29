@@ -1,0 +1,17 @@
+{
+  "identifier": "remote-capture",
+  "description": "Allow the account login wizard webviews to emit captured API responses as events",
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://www.workbuddy.cn/*",
+      "https://*.workbuddy.cn/*",
+      "https://autoclaw.zhipuai.cn/*",
+      "https://*.zhipuai.cn/*",
+      "https://platform.deepseek.com/*",
+      "https://*.deepseek.com/*"
+    ]
+  },
+  "windows": ["wizard-workbuddy", "wizard-autoclaw", "wizard-deepseek_web"],
+  "permissions": ["core:event:default"]
+}

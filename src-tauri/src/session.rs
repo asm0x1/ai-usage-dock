@@ -7,12 +7,19 @@
 //!      fields and ranks them by keyword heuristics.
 //!   3. A companion capture panel shows the candidates; the user picks the field
 //!      representing remaining credits and clicks "finish".
-//!   4. `finish_wizard` reads the persistent WebView cookie jar (including HttpOnly),
-//!      writes url/headers/paths into config.json and closes the wizard windows.
+//!   4. `finish_wizard` reads the persistent WebView cookie jar (including HttpOnly)
+//!      AND replays the exact browser request headers captured from the page
+//!      (User-Agent, x-client-*, Origin, Referer ...). The captured request is
+//!      verified once before saving, then url/headers/paths go into config.json.
 //!      Regular polling then uses the existing native HTTP probe.
+//!
+//! Also hosts the `deepseek_web` provider: it captures the `Authorization: Bearer`
+//! header from platform.deepseek.com API requests, which is what the today's
+//! request / token usage endpoints need.
 
 use crate::config::{self, AppConfig, HttpProbeConfig};
 use crate::history::now_ms;
+use crate::providers::{deepseek, http_probe};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,7 +27,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use url::Url;
 
-pub const PROVIDERS: [&str; 2] = ["workbuddy", "autoclaw"];
+pub const PROVIDERS: [&str; 3] = ["workbuddy", "autoclaw", "deepseek_web"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawCapture {
@@ -31,6 +38,15 @@ pub struct RawCapture {
     pub body: String,
     #[serde(default)]
     pub request_body: Option<String>,
+    /// Request headers set by the page's JS (fetch headers / XHR setRequestHeader).
+    #[serde(default)]
+    pub request_headers: Option<HashMap<String, String>>,
+    /// navigator.userAgent of the login WebView (WorkBuddy binds the session to it).
+    #[serde(default)]
+    pub ua: Option<String>,
+    /// Page URL where the request was made (used as Referer).
+    #[serde(default)]
+    pub page_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +69,15 @@ pub struct CaptureItem {
     pub candidates: Vec<FieldCandidate>,
     pub request_body: Option<String>,
     pub preview: String,
+    // Internal only: never sent to the capture panel over IPC.
+    #[serde(skip)]
+    pub request_headers: Option<HashMap<String, String>>,
+    #[serde(skip)]
+    pub ua: Option<String>,
+    #[serde(skip)]
+    pub page_url: Option<String>,
+    #[serde(skip)]
+    pub auth_token: Option<String>,
 }
 
 #[derive(Default)]
@@ -66,7 +91,10 @@ impl SessionState {
         let mut map = self.captures.lock().unwrap();
         let list = map.entry(item.provider_id.clone()).or_default();
         // dedupe identical response from repeated polls
-        if list.iter().any(|x| x.url == item.url && x.status == item.status && x.preview == item.preview) {
+        if list
+            .iter()
+            .any(|x| x.url == item.url && x.status == item.status && x.preview == item.preview)
+        {
             return list.clone();
         }
         list.insert(0, item);
@@ -81,6 +109,7 @@ pub fn default_login_url(provider_id: &str) -> &'static str {
     match provider_id {
         "workbuddy" => "https://www.workbuddy.cn/",
         "autoclaw" => "https://autoclaw.zhipuai.cn/",
+        "deepseek_web" => "https://platform.deepseek.com/usage",
         _ => "https://www.workbuddy.cn/",
     }
 }
@@ -89,6 +118,7 @@ pub fn default_usage_url(provider_id: &str) -> &'static str {
     match provider_id {
         "workbuddy" => "https://www.workbuddy.cn/",
         "autoclaw" => "https://autoclaw.zhipuai.cn/",
+        "deepseek_web" => "https://platform.deepseek.com/usage",
         _ => "https://www.workbuddy.cn/",
     }
 }
@@ -97,6 +127,7 @@ pub fn provider_label(provider_id: &str) -> &'static str {
     match provider_id {
         "workbuddy" => "WorkBuddy",
         "autoclaw" => "AutoClaw",
+        "deepseek_web" => "DeepSeek",
         _ => "AI 工具",
     }
 }
@@ -110,7 +141,8 @@ fn panel_label(provider_id: &str) -> String {
 }
 
 /// JS injected before any page script in the login WebView.
-/// Hooks fetch/XHR, buffers results and forwards them to Rust via Tauri IPC.
+/// Hooks fetch/XHR, buffers results (including the request headers the page set)
+/// and forwards them to Rust via Tauri IPC.
 fn inject_script(provider_id: &str) -> String {
     let template = r##"
 (() => {
@@ -118,9 +150,22 @@ fn inject_script(provider_id: &str) -> String {
   const queue = (window.__AIDOCK_Q__ = window.__AIDOCK_Q__ || []);
   const seen = new Set();
   function send(item) {
+    // Remote pages cannot call app commands directly (Tauri ACL), so the
+    // injected hook emits a core event which the Rust side listens for.
     const t = window.__TAURI_INTERNALS__;
     if (t && typeof t.invoke === 'function') {
-      t.invoke('push_capture', { providerId: PID, item }).catch(() => {});
+      try {
+        const p = t.invoke('plugin:event|emit', {
+          event: 'aidock-capture',
+          payload: { providerId: PID, item }
+        });
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => { queue.push(item); if (queue.length > 50) queue.shift(); });
+        }
+      } catch (e) {
+        queue.push(item);
+        if (queue.length > 50) queue.shift();
+      }
     } else {
       queue.push(item);
       if (queue.length > 50) queue.shift();
@@ -131,48 +176,136 @@ fn inject_script(provider_id: &str) -> String {
     if (!t || typeof t.invoke !== 'function') return;
     while (queue.length) {
       const it = queue.shift();
-      t.invoke('push_capture', { providerId: PID, item: it }).catch(() => {});
+      t.invoke('plugin:event|emit', {
+        event: 'aidock-capture',
+        payload: { providerId: PID, item: it }
+      }).catch(() => {});
     }
   }, 700);
   function isInternal(u) {
     return !u || /^tauri:|^http:\/\/tauri\.localhost|^https:\/\/tauri\.localhost|__TAURI_IPC|__TAURI_INTERNALS|^ipc:\/\//i.test(u);
   }
-  function handle(url, method, status, text, reqBody) {
-    if (isInternal(url) || !text || text.length > 150000) return;
-    const key = String(status) + '|' + url + '|' + text.length + '|' + text.slice(0, 120);
+  function absUrl(u) {
+    try { return new URL(String(u), location.href).href; } catch (e) { return String(u || ''); }
+  }
+  function normHeaders(h) {
+    const out = {};
+    if (!h) return out;
+    try {
+      if (typeof Headers !== 'undefined' && h instanceof Headers) {
+        h.forEach((v, k) => { out[k] = v; });
+      } else if (Array.isArray(h)) {
+        h.forEach((p) => { if (p && p.length >= 2) out[String(p[0])] = String(p[1]); });
+      } else if (typeof h === 'object') {
+        Object.keys(h).forEach((k) => { try { out[k] = String(h[k]); } catch (e) {} });
+      }
+    } catch (e) {}
+    return out;
+  }
+  function mergeHeaders(a, b) {
+    const out = {};
+    Object.keys(a || {}).forEach((k) => { out[k] = a[k]; });
+    Object.keys(b || {}).forEach((k) => {
+      // drop any existing key that differs only by case
+      Object.keys(out).forEach((ek) => { if (ek.toLowerCase() === k.toLowerCase() && ek !== k) delete out[ek]; });
+      out[k] = b[k];
+    });
+    return out;
+  }
+  function hasBearer(hdrs) {
+    try {
+      return Object.keys(hdrs || {}).some((k) => k.toLowerCase() === 'authorization'
+        && /^Bearer\s+\S+/i.test(String(hdrs[k] || '').trim()));
+    } catch (e) { return false; }
+  }
+  function handle(url, method, status, text, reqBody, reqHeaders) {
+    const full = absUrl(url);
+    if (isInternal(full)) return;
+    if (!text || text.length > 150000) return;
+    const hdrs = reqHeaders || {};
+    const key = String(status) + '|' + full + '|' + text.length + '|' + text.slice(0, 120);
     if (seen.has(key)) return;
     seen.add(key);
     if (seen.size > 200) seen.clear();
-    try { JSON.parse(text); } catch (e) { return; }
-    send({ url: String(url), method: String(method || 'GET').toUpperCase(),
-           status: Number(status) || 0, body: text,
-           request_body: typeof reqBody === 'string' ? reqBody.slice(0, 4096) : null });
+    let isJson = (() => { try { JSON.parse(text); return true; } catch (e) { return false; } })();
+    if (!isJson && !(PID === 'deepseek_web' && hasBearer(hdrs))) return;
+    send({
+      url: full,
+      method: String(method || 'GET').toUpperCase(),
+      status: Number(status) || 0,
+      body: isJson ? text : '',
+      request_body: typeof reqBody === 'string' ? reqBody.slice(0, 4096) : null,
+      request_headers: hdrs,
+      ua: navigator.userAgent,
+      page_url: location.href
+    });
   }
   const origFetch = window.fetch;
   if (origFetch) {
-    window.fetch = function (input, init) {
+    let fetchImpl = origFetch;
+    let inHook = false;
+    const wrappedFetch = function (input, init) {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
       const method = (init && init.method) || (input && input.method) || 'GET';
       const reqBody = init && init.body && typeof init.body === 'string' ? init.body : null;
-      return origFetch.apply(this, arguments).then((resp) => {
+      let hdrs = {};
+      try {
+        if (input && typeof input !== 'string' && input.headers) hdrs = normHeaders(input.headers);
+        if (init && init.headers) hdrs = mergeHeaders(hdrs, normHeaders(init.headers));
+      } catch (e) {}
+      let p;
+      if (inHook) {
+        p = origFetch.apply(this, arguments);
+      } else {
+        inHook = true;
+        try { p = (fetchImpl || origFetch).apply(this, arguments); } finally { inHook = false; }
+      }
+      if (!p || typeof p.then !== 'function') return p;
+      return p.then((resp) => {
         try {
           const ct = (resp.headers && resp.headers.get('content-type')) || '';
           if (ct.indexOf('json') >= 0 || ct.indexOf('javascript') >= 0) {
             const clone = resp.clone();
-            clone.text().then((t) => handle(url, method, resp.status, t, reqBody)).catch(() => {});
+            clone.text().then((t) => handle(url, method, resp.status, t, reqBody, hdrs)).catch(() => {});
           }
         } catch (e) {}
         return resp;
       });
     };
+    // Keep our wrapper visible even if the page later reassigns window.fetch:
+    // subsequent wrappers are composed underneath instead of replacing us.
+    let installed = false;
+    try {
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        enumerable: true,
+        get() { return wrappedFetch; },
+        set(v) { if (typeof v === 'function' && v !== wrappedFetch) fetchImpl = v; }
+      });
+      installed = window.fetch === wrappedFetch;
+    } catch (e) {}
+    if (!installed) {
+      try {
+        window.fetch = function () { return wrappedFetch.apply(this, arguments); };
+      } catch (e) {}
+    }
   }
   const origOpen = XMLHttpRequest.prototype.open;
   const origSend = XMLHttpRequest.prototype.send;
+  const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
   if (origOpen && origSend) {
     XMLHttpRequest.prototype.open = function (m, u) {
-      this.__aidock = { method: m, url: String(u) };
+      this.__aidock = { method: m, url: String(u), headers: {} };
       return origOpen.apply(this, arguments);
     };
+    if (origSetHeader) {
+      XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+        try {
+          if (this.__aidock && this.__aidock.headers) this.__aidock.headers[String(k)] = String(v);
+        } catch (e) {}
+        return origSetHeader.apply(this, arguments);
+      };
+    }
     XMLHttpRequest.prototype.send = function (body) {
       const meta = this.__aidock || {};
       this.addEventListener('load', () => {
@@ -182,7 +315,7 @@ fn inject_script(provider_id: &str) -> String {
             const text = typeof this.responseText === 'string' && this.responseText
               ? this.responseText : (this.response ? JSON.stringify(this.response) : '');
             handle(meta.url, meta.method, this.status, text,
-                   typeof body === 'string' ? body : null);
+                   typeof body === 'string' ? body : null, meta.headers || {});
           }
         } catch (e) {}
       });
@@ -322,7 +455,37 @@ pub fn analyze(provider_id: &str, raw: &RawCapture) -> Option<CaptureItem> {
     if !PROVIDERS.contains(&provider_id) {
         return None;
     }
-    if is_internal_url(&raw.url) || raw.body.len() > 150_000 {
+    if is_internal_url(&raw.url) {
+        return None;
+    }
+
+    // DeepSeek platform: only care about the Bearer token from the request headers.
+    if provider_id == "deepseek_web" {
+        let token = raw
+            .request_headers
+            .as_ref()
+            .and_then(|h| find_bearer(h))
+            .or_else(|| raw.request_body.as_deref().and_then(extract_bearer_from_body));
+        let token = token?;
+        let masked = mask_token(&token);
+        return Some(CaptureItem {
+            id: 0,
+            provider_id: provider_id.into(),
+            url: raw.url.clone(),
+            method: raw.method.clone(),
+            status: raw.status,
+            captured_at: now_ms(),
+            candidates: vec![],
+            request_body: None,
+            preview: format!("已捕获 DeepSeek 平台登录态（{}）", masked),
+            request_headers: raw.request_headers.clone(),
+            ua: raw.ua.clone(),
+            page_url: raw.page_url.clone(),
+            auth_token: Some(token),
+        });
+    }
+
+    if raw.body.len() > 150_000 {
         return None;
     }
     let body: serde_json::Value = serde_json::from_str(&raw.body).ok()?;
@@ -341,7 +504,62 @@ pub fn analyze(provider_id: &str, raw: &RawCapture) -> Option<CaptureItem> {
         candidates,
         request_body: raw.request_body.clone(),
         preview,
+        request_headers: raw.request_headers.clone(),
+        ua: raw.ua.clone(),
+        page_url: raw.page_url.clone(),
+        auth_token: None,
     })
+}
+
+fn find_bearer(h: &HashMap<String, String>) -> Option<String> {
+    for (k, v) in h {
+        if k.eq_ignore_ascii_case("authorization") {
+            let t = v.trim();
+            if let Some(rest) = t.strip_prefix("Bearer ").or_else(|| t.strip_prefix("bearer ")) {
+                let tok = rest.trim();
+                if !tok.is_empty() {
+                    return Some(tok.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_bearer_from_body(body: &str) -> Option<String> {
+    // Some pages put the bearer in the request body (e.g. {"token":"..."} or "Bearer xxx").
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+        for key in ["token", "access_token", "authorization"] {
+            if let Some(s) = v.get(key).and_then(|x| x.as_str()) {
+                let t = s.trim().trim_start_matches("Bearer ").trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+        }
+    }
+    let idx = body.find("Bearer ");
+    if let Some(i) = idx {
+        let rest = &body[i + 7..];
+        let tok: String = rest
+            .chars()
+            .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'' && *c != ',')
+            .collect();
+        if !tok.is_empty() {
+            return Some(tok);
+        }
+    }
+    None
+}
+
+fn mask_token(tok: &str) -> String {
+    let chars: Vec<char> = tok.chars().collect();
+    if chars.len() <= 12 {
+        return "已隐藏".into();
+    }
+    let head: String = chars[..4].iter().collect();
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("{}…{}", head, tail)
 }
 
 fn is_internal_url(u: &str) -> bool {
@@ -431,8 +649,12 @@ fn create_login_window(app: &AppHandle<Wry>, provider_id: &str, url: &str) -> Re
     // Prefer an isolated profile; fall back to shared app profile if the platform rejects it.
     match make(true) {
         Ok(_) => {}
-        Err(_) => {
-            make(false)?;
+        Err(e) => {
+            config::debug_log(&format!("login window isolated profile failed: {}", e));
+            make(false).map_err(|e2| {
+                config::debug_log(&format!("login window shared profile failed: {}", e2));
+                e2
+            })?;
         }
     }
     Ok(())
@@ -458,29 +680,26 @@ fn create_panel_window(app: &AppHandle<Wry>, provider_id: &str) -> Result<(), St
         })
         .unwrap_or((980.0, 60.0));
 
-    WebviewWindowBuilder::new(
-        app,
-        &label,
-        WebviewUrl::App("capture.html".into()),
-    )
-    .title(format!("{} · 连接助手", provider_label(provider_id)))
-    .inner_size(430.0, 680.0)
-    .position(x, y)
-    .resizable(true)
-    .always_on_top(true)
-    .build()
-    .map_err(|e| e.to_string())?;
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::App("capture.html".into()))
+        .title(format!("{} · 连接助手", provider_label(provider_id)))
+        .inner_size(430.0, 680.0)
+        .position(x, y)
+        .resizable(true)
+        .always_on_top(true)
+        .build()
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 pub fn open_wizard(app: &AppHandle<Wry>, state: &SessionState, provider_id: String) -> Result<(), String> {
     if !PROVIDERS.contains(&provider_id.as_str()) {
-        return Err("不支持的工具体验".into());
+        return Err("不支持的工具".into());
     }
     let cfg = config::load();
     let probe = match provider_id.as_str() {
         "workbuddy" => cfg.workbuddy.as_ref(),
-        _ => cfg.autoclaw.as_ref(),
+        "autoclaw" => cfg.autoclaw.as_ref(),
+        _ => None,
     };
     let login_url = probe
         .and_then(|p| p.login_url.as_deref())
@@ -555,7 +774,9 @@ fn collect_cookies(win: &WebviewWindow<Wry>, origins: &[String]) -> String {
         }
     }
 
-    if pairs.is_empty() {
+    // Fallback (and a safety net when the URL-scoped query returns nothing useful):
+    // take every cookie in the jar whose domain matches one of the origins.
+    {
         if let Ok(cookies) = win.cookies() {
             let hosts: Vec<String> = origins
                 .iter()
@@ -564,7 +785,10 @@ fn collect_cookies(win: &WebviewWindow<Wry>, origins: &[String]) -> String {
                 .collect();
             for c in cookies {
                 let domain = c.domain().unwrap_or("").trim_start_matches('.').to_lowercase();
-                if hosts.iter().any(|h| domain == *h || domain.ends_with(&format!(".{}", h))) {
+                if hosts
+                    .iter()
+                    .any(|h| domain == *h || h.ends_with(&format!(".{}", domain)) || domain.ends_with(&format!(".{}", h)))
+                {
                     add(&mut pairs, &mut seen, c.name().to_string(), c.value().to_string());
                 }
             }
@@ -585,6 +809,95 @@ fn origin_of(url: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+fn set_header(map: &mut HashMap<String, String>, key: &str, value: &str) {
+    if let Some(existing) = map.keys().find(|k| k.eq_ignore_ascii_case(key)).cloned() {
+        map.remove(&existing);
+    }
+    map.insert(key.to_string(), value.to_string());
+}
+
+/// Headers reqwest manages itself or that the browser adds automatically
+/// (we re-add the ones the server cares about from the captured UA / page URL).
+fn is_hop_or_browser_header(lower: &str) -> bool {
+    matches!(
+        lower,
+        "cookie"
+            | "host"
+            | "connection"
+            | "content-length"
+            | "accept-encoding"
+            | "transfer-encoding"
+            | "keep-alive"
+            | "upgrade"
+            | "te"
+            | "trailer"
+            | "proxy-connection"
+            | "proxy-authorization"
+            | "origin"
+            | "referer"
+    ) || lower.starts_with(':')
+        || lower.starts_with("sec-")
+}
+
+/// Rebuild the browser request headers captured from the page:
+/// page-set headers (x-client-*, accept, authorization ...) + the exact UA of the
+/// login WebView + Origin/Referer. WorkBuddy rejects a session replayed with a
+/// different UA ("invalid_token"), so this is what makes session polling work.
+pub fn build_session_headers(
+    item: &CaptureItem,
+    cookie: &str,
+    api_url: &str,
+    login_origin: &str,
+    method: &str,
+    existing: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let mut out: HashMap<String, String> = HashMap::new();
+    if let Some(hdrs) = item.request_headers.as_ref() {
+        for (k, v) in hdrs {
+            let lower = k.to_ascii_lowercase();
+            let val = v.trim();
+            if val.is_empty() || val.starts_with('<') || is_hop_or_browser_header(&lower) {
+                continue;
+            }
+            set_header(&mut out, k, val);
+        }
+    }
+    let api_origin = origin_of(api_url, login_origin);
+    let ua = item
+        .ua
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.starts_with('<'))
+        .unwrap_or(http_probe::DEFAULT_WEB_UA);
+    set_header(&mut out, "User-Agent", ua);
+    if !api_origin.is_empty() {
+        set_header(&mut out, "Origin", &api_origin);
+    }
+    let referer = item
+        .page_url
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("{}/", api_origin.trim_end_matches('/')));
+    set_header(&mut out, "Referer", &referer);
+    if !out.keys().any(|k| k.eq_ignore_ascii_case("accept")) {
+        set_header(&mut out, "Accept", "application/json, text/plain, */*");
+    }
+    if method.eq_ignore_ascii_case("POST") && !out.keys().any(|k| k.eq_ignore_ascii_case("content-type")) {
+        set_header(&mut out, "Content-Type", "application/json");
+    }
+    set_header(&mut out, "Cookie", cookie);
+    // Keep non-header bookkeeping fields out (login_url etc. are not headers).
+    for meta in ["login_url", "capture_mode", "session_profile", "unit_label"] {
+        if let Some(k) = out.keys().find(|k| k.eq_ignore_ascii_case(meta)).cloned() {
+            out.remove(&k);
+        }
+    }
+    let _ = existing;
+    out
+}
+
 pub async fn finish_wizard(
     app: &AppHandle<Wry>,
     state: &SessionState,
@@ -603,6 +916,35 @@ pub async fn finish_wizard(
         .find(|i| i.id == item_id)
         .ok_or_else(|| "找不到选中的捕获记录，请重新捕获".to_string())?
         .clone();
+
+    let mut cfg: AppConfig = config::load();
+
+    // ── DeepSeek platform web token ──────────────────────────────────────
+    if provider_id == "deepseek_web" {
+        let token = item
+            .auth_token
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| "尚未捕获 DeepSeek 登录态：请先在左侧窗口登录，并打开「用量」页面".to_string())?;
+        // Verify the token before saving so the user gets immediate feedback.
+        deepseek::verify_usage_token(&token)
+            .await
+            .map_err(|e| format!("登录态验证失败：{}。请重新登录 DeepSeek 平台并打开用量页面后再试。", e))?;
+        let d = cfg.deepseek.get_or_insert_with(Default::default);
+        d.enabled = true;
+        d.usage_token = Some(token);
+        config::save(&cfg)?;
+        close_wizard(app, &provider_id);
+        let _ = app.emit("wizard-finished", serde_json::json!({ "providerId": provider_id }));
+        return Ok(serde_json::json!({
+            "ok": true,
+            "provider": "deepseek_web",
+            "usageTokenSaved": true,
+            "url": "https://platform.deepseek.com/usage"
+        }));
+    }
+
+    // ── WorkBuddy / AutoClaw session capture ─────────────────────────────
     let remaining_path = remaining_path.trim().to_string();
     if remaining_path.is_empty() {
         return Err("请选择剩余积分字段".into());
@@ -611,14 +953,22 @@ pub async fn finish_wizard(
         .get_webview_window(&wizard_label(&provider_id))
         .ok_or_else(|| "登录窗口已关闭，请重新连接".to_string())?;
 
-    let login_origin = win
+    let login_url = win
         .url()
+        .ok()
+        .map(|u| u.to_string())
+        .unwrap_or_default();
+    let login_origin = Url::parse(&login_url)
         .ok()
         .map(|u| u.origin().ascii_serialization())
         .unwrap_or_default();
     let api_origin = origin_of(&item.url, &login_origin);
     let mut origins = Vec::new();
-    for o in [api_origin, login_origin, default_login_url(&provider_id).to_string()] {
+    for o in [
+        api_origin.clone(),
+        login_origin.clone(),
+        default_login_url(&provider_id).to_string(),
+    ] {
         if !o.is_empty() && !origins.contains(&o) {
             origins.push(o);
         }
@@ -628,14 +978,14 @@ pub async fn finish_wizard(
         return Err("没有读取到登录态：请先在弹出的浏览器窗口里完成登录，再打开用量/套餐页面".into());
     }
 
-    let mut cfg: AppConfig = config::load();
-    let probe: &mut HttpProbeConfig = match provider_id.as_str() {
-        "workbuddy" => cfg.workbuddy.get_or_insert_with(|| HttpProbeConfig {
+    let method = item.method.clone();
+    let mut probe: HttpProbeConfig = match provider_id.as_str() {
+        "workbuddy" => cfg.workbuddy.clone().unwrap_or_else(|| HttpProbeConfig {
             name: Some("WorkBuddy".into()),
             unit_label: Some("积分".into()),
             ..Default::default()
         }),
-        _ => cfg.autoclaw.get_or_insert_with(|| HttpProbeConfig {
+        _ => cfg.autoclaw.clone().unwrap_or_else(|| HttpProbeConfig {
             name: Some("AutoClaw".into()),
             unit_label: Some("积分".into()),
             ..Default::default()
@@ -643,30 +993,50 @@ pub async fn finish_wizard(
     };
     probe.enabled = true;
     probe.url = item.url.clone();
-    probe.method = Some(item.method.clone());
+    probe.method = Some(method.clone());
     probe.body_template = item.request_body.clone();
     probe.remaining_path = Some(remaining_path);
     probe.total_path = total_path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     probe.remaining_pct_path = remaining_pct_path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    probe.headers.clear();
-    if item.method.eq_ignore_ascii_case("POST") {
-        probe.headers.insert("Content-Type".into(), "application/json".into());
-    }
-    probe.headers.insert("Cookie".into(), cookie);
+    let headers = build_session_headers(
+        &item,
+        &cookie,
+        &item.url,
+        &login_origin,
+        &method,
+        &probe.headers,
+    );
+    probe.headers = headers;
     probe.capture_mode = Some("session".into());
     probe.session_profile = Some(provider_id.clone());
     probe.session_updated_at = Some(now_ms());
-    probe.note = Some("已通过应用内登录向导自动捕获".into());
+    probe.note = Some("已通过应用内登录向导自动捕获（含浏览器请求头）".into());
 
-    let result = serde_json::json!({
-        "ok": true,
-        "url": item.url,
-        "remainingPath": probe.remaining_path,
-        "cookieCount": probe.headers.get("Cookie").map(|c| c.split(';').count()).unwrap_or(0)
-    });
+    // Verify the captured request BEFORE saving; keeps stale/partial captures
+    // from silently replacing a working config and tells the user what went wrong.
+    let check = http_probe::fetch(&provider_id, &probe).await;
+    if !check.ok {
+        let msg = check.error.unwrap_or_else(|| "未知错误".into());
+        return Err(format!(
+            "登录态验证失败：{}。请确认已在左侧窗口登录并打开了用量/积分页面，等待捕获到数据后重试。",
+            msg
+        ));
+    }
+
+    match provider_id.as_str() {
+        "workbuddy" => cfg.workbuddy = Some(probe.clone()),
+        _ => cfg.autoclaw = Some(probe.clone()),
+    }
+    let remaining_val = check.items.first().and_then(|i| i.remaining);
     config::save(&cfg)?;
     close_wizard(app, &provider_id);
     let _ = app.emit("wizard-finished", serde_json::json!({ "providerId": provider_id }));
-    Ok(result)
+    Ok(serde_json::json!({
+        "ok": true,
+        "url": item.url,
+        "remainingPath": probe.remaining_path,
+        "remaining": remaining_val,
+        "cookieCount": probe.headers.get("Cookie").map(|c| c.split(';').count()).unwrap_or(0),
+        "verified": true
+    }))
 }
-

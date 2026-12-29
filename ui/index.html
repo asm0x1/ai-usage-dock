@@ -7,21 +7,52 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header>
+  <header class="topbar">
     <div>
       <h1>AI 用量总览</h1>
       <p id="updated" class="muted">加载中…</p>
     </div>
-    <button id="btn-refresh" class="ghost" title="立即刷新">刷新</button>
+    <div class="top-actions">
+      <button id="btn-refresh" class="icon-btn" title="立即刷新">⟳</button>
+    </div>
   </header>
 
-  <div id="suggestion" class="suggestion hidden"></div>
+  <!-- Agent 状态（来自 ZCode 钩子，实时推送） -->
+  <section id="agent-card" class="card agent idle">
+    <div class="agent-top">
+      <span class="agent-label">AGENT 状态</span>
+      <div class="agent-top-right">
+        <span id="agent-age" class="agent-age"></span>
+        <span id="agent-badge" class="level unknown">空闲</span>
+      </div>
+    </div>
+    <div class="agent-main">
+      <div id="agent-state-text" class="agent-state">空闲</div>
+      <div id="agent-tool-wrap" class="agent-tool-wrap hidden">
+        <span id="agent-tool" class="tool-chip">Bash</span>
+        <span id="agent-detail" class="agent-detail"></span>
+      </div>
+      <div id="agent-project-wrap" class="agent-project-wrap hidden">
+        <span class="agent-project-label">项目</span>
+        <span id="agent-project" class="agent-project">--</span>
+      </div>
+    </div>
+    <div class="agent-foot">
+      <span id="agent-foot-text" class="agent-foot-text"></span>
+      <span class="agent-hook-actions">
+        <button id="btn-agent-install" class="mini primary hidden">安装 ZCode 钩子</button>
+        <button id="btn-agent-uninstall" class="mini hidden">卸载钩子</button>
+      </span>
+    </div>
+  </section>
 
-  <main id="cards"></main>
+  <div id="suggestion" class="suggestion hidden" style="margin-top:10px"></div>
+
+  <main id="cards" style="margin-top:10px"></main>
 
   <section class="settings">
     <button id="btn-settings-toggle" class="ghost wide">
-      <span id="settings-toggle-label">⚙ 高级配置（API Key / 手动填 Cookie）</span>
+      <span id="settings-toggle-label">⚙ 高级配置（API Key / 手动填 Cookie / DeepSeek 登录态）</span>
     </button>
     <div id="settings-body" class="hidden">
       <p class="muted small" id="config-path"></p>
@@ -37,7 +68,7 @@
       </div>
 
       <div class="form-group">
-        <h3>ZCode（GLM Coding Plan）<input type="checkbox" id="cfg-glm-enabled" /></h3>
+        <h3>ZCode（GLM Coding Plan · AI 套餐）<input type="checkbox" id="cfg-glm-enabled" /></h3>
         <label>API Key（Coding Plan 套餐 Key）
           <input type="password" id="cfg-glm-key" placeholder="在 bigmodel.cn 套餐页创建" autocomplete="off" />
         </label>
@@ -51,9 +82,13 @@
 
       <div class="form-group">
         <h3>DeepSeek<input type="checkbox" id="cfg-ds-enabled" /></h3>
-        <label>API Key
+        <label>API Key（用于查询账户余额）
           <input type="password" id="cfg-ds-key" placeholder="platform.deepseek.com 创建" autocomplete="off" />
         </label>
+        <label>平台网页登录态 Bearer Token（用于今日请求数 / Tokens）
+          <input type="password" id="cfg-ds-token" placeholder="点 DeepSeek 卡片「连接账号」自动捕获；也可手动粘贴" autocomplete="off" />
+        </label>
+        <p class="muted small">今日用量接口需要 platform.deepseek.com 的网页登录态；推荐直接点卡片上的「连接账号」在弹窗内登录自动抓取。</p>
       </div>
 
       <div class="form-group">
@@ -75,7 +110,7 @@
           <label>总积分路径 <input type="text" id="cfg-wb-total" placeholder="data.xxx.total" /></label>
           <label>剩余%路径（可选） <input type="text" id="cfg-wb-pct" /></label>
         </div>
-        <p class="muted small">推荐：直接点上方卡片里的「连接账号」，在弹窗内登录自动捕获，无需手动填写。此处仅作为高级手动兜底。</p>
+        <p class="muted small">推荐：直接点上方卡片里的「连接账号」，在弹窗内登录自动捕获（含浏览器请求头），无需手动填写。此处仅作为高级手动兜底；保存时不会覆盖已捕获的请求头。</p>
       </div>
 
       <div class="form-group">
@@ -101,7 +136,7 @@
       </div>
 
       <button id="btn-save" class="primary wide">保存并刷新</button>
-      <p class="muted small">Key/Cookie 只保存在本机配置文件，不会上传。</p>
+      <p class="muted small">Key / Cookie / 登录态只保存在本机配置文件，不会上传。</p>
     </div>
   </section>
 

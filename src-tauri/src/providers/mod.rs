@@ -30,6 +30,21 @@ pub struct ProviderOverview {
     /// true when a session-captured provider returned 401/403
     #[serde(default)]
     pub session_expired: bool,
+    /// plan tier (GLM: lite / pro / max)
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// DeepSeek today's request count
+    #[serde(default)]
+    pub today_requests: Option<u64>,
+    /// DeepSeek today's token total
+    #[serde(default)]
+    pub today_tokens: Option<u64>,
+    /// non-fatal error while fetching today's usage
+    #[serde(default)]
+    pub usage_error: Option<String>,
+    /// DeepSeek web login token missing or expired
+    #[serde(default)]
+    pub usage_unauthorized: bool,
     pub updated_at: i64,
 }
 
@@ -47,11 +62,14 @@ pub async fn poll_all(cfg: &AppConfig) -> Vec<ProviderReport> {
     if let Some(g) = cfg.glm.as_ref().filter(|g| g.enabled && !g.api_key.is_empty()) {
         reports.push(glm::fetch(g).await);
     }
-    if let Some(d) = cfg
-        .deepseek
-        .as_ref()
-        .filter(|d| d.enabled && !d.api_key.is_empty())
-    {
+    if let Some(d) = cfg.deepseek.as_ref().filter(|d| {
+        let has_token = d
+            .usage_token
+            .as_deref()
+            .map(|t| !t.trim().is_empty())
+            .unwrap_or(false);
+        d.enabled && (!d.api_key.is_empty() || has_token)
+    }) {
         reports.push(deepseek::fetch(d).await);
     }
     if let Some(w) = cfg.workbuddy.as_ref().filter(|w| w.enabled && !w.url.is_empty()) {
@@ -93,20 +111,27 @@ pub async fn poll_all(cfg: &AppConfig) -> Vec<ProviderReport> {
                     Some("尚未手动录入".into())
                 },
                 items: match (m.remaining, m.total) {
-                    (Some(rem), Some(tot)) => vec![QuotaItem {
-                        label: "手动录入".into(),
-                        remaining_pct: if tot > 0.0 {
+                    (Some(rem), Some(tot)) => {
+                        let rp = if tot > 0.0 {
                             Some((rem / tot * 100.0).clamp(0.0, 100.0))
                         } else {
                             None
-                        },
-                        remaining: Some(rem),
-                        total: Some(tot),
-                        reset_at: None,
-                    }],
+                        };
+                        vec![QuotaItem {
+                            label: "手动录入".into(),
+                            sub: Some("当前周期".into()),
+                            remaining_pct: rp,
+                            used_pct: rp.map(|p| (100.0 - p).clamp(0.0, 100.0)),
+                            remaining: Some(rem),
+                            total: Some(tot),
+                            reset_at: None,
+                        }]
+                    }
                     (Some(rem), None) => vec![QuotaItem {
                         label: "手动录入".into(),
+                        sub: Some("当前周期".into()),
                         remaining_pct: None,
+                        used_pct: None,
                         remaining: Some(rem),
                         total: None,
                         reset_at: None,
@@ -117,6 +142,11 @@ pub async fn poll_all(cfg: &AppConfig) -> Vec<ProviderReport> {
                 granted_balance: None,
                 currency: None,
                 headline: m.remaining,
+                plan: None,
+                today_requests: None,
+                today_tokens: None,
+                usage_error: None,
+                usage_unauthorized: false,
                 updated_at: m.updated_at.unwrap_or_else(now_ms),
             });
         }
@@ -150,7 +180,7 @@ pub fn build_overview(reports: &[ProviderReport], cfg: &AppConfig) -> Overview {
                         Some(a) => Some(a.min(v)),
                         None => Some(v),
                     })
-                    .or(r.headline);
+                    .or(r.headline.filter(|h| (0.0..=100.0).contains(h)));
                 let rate = rate_per_day(&r.id, 7.0);
                 let days = None;
                 (pct, rate, days)
@@ -187,13 +217,18 @@ pub fn build_overview(reports: &[ProviderReport], cfg: &AppConfig) -> Overview {
                 .as_deref()
                 .map(|e| e.contains("会话已过期"))
                 .unwrap_or(false),
+            plan: r.plan.clone(),
+            today_requests: r.today_requests,
+            today_tokens: r.today_tokens,
+            usage_error: r.usage_error.clone(),
+            usage_unauthorized: r.usage_unauthorized,
             updated_at: r.updated_at,
         });
     }
 
     providers.sort_by(|a, b| b.remaining_pct.partial_cmp(&a.remaining_pct).unwrap_or(std::cmp::Ordering::Equal));
 
-    let suggestion = build_suggestion(&providers);
+    let suggestion = build_suggestion(&providers, threshold);
     Overview {
         providers,
         suggestion,
@@ -202,29 +237,75 @@ pub fn build_overview(reports: &[ProviderReport], cfg: &AppConfig) -> Overview {
     }
 }
 
-fn build_suggestion(providers: &[ProviderOverview]) -> String {
+fn build_suggestion(providers: &[ProviderOverview], threshold: f64) -> String {
     let usable: Vec<&ProviderOverview> = providers
         .iter()
         .filter(|p| p.ok && p.remaining_pct.is_some())
         .collect();
-    if usable.is_empty() {
-        return "还没有可用的数据：请打开面板完成各工具的配置。".into();
+    // Credits-only tools (e.g. WorkBuddy) may have a remaining balance without a
+    // configured total, so no percentage is available: still worth recommending.
+    let credit_only: Vec<&ProviderOverview> = providers
+        .iter()
+        .filter(|p| {
+            p.ok
+                && p.remaining_pct.is_none()
+                && p.kind == "credits"
+                && p.items.iter().any(|i| i.remaining.unwrap_or(0.0) > 0.0)
+        })
+        .collect();
+    if usable.is_empty() && credit_only.is_empty() {
+        return "还没有可用的比例额度数据：请打开面板完成各工具的配置。".into();
     }
-    let best = usable[0];
-    let bp = best.remaining_pct.unwrap_or_default();
-    let mut s = format!("建议优先使用 {}（剩余 {:.0}%）", best.name, bp);
+    // Prefer tools that are still above the alert line; recommending a 0%-left
+    // tool would be nonsense.
+    let healthy: Vec<&ProviderOverview> = usable
+        .iter()
+        .filter(|p| p.remaining_pct.unwrap_or(0.0) > threshold)
+        .copied()
+        .collect();
     let danger: Vec<&ProviderOverview> = usable
         .iter()
         .filter(|p| p.level == "danger")
         .copied()
         .collect();
-    if !danger.is_empty() {
+    let danger_suffix = if danger.is_empty() {
+        String::new()
+    } else {
         let names: Vec<String> = danger.iter().map(|p| p.name.clone()).collect();
-        s.push_str(&format!("；{} 已低于告警线，省着点用", names.join("、")));
+        format!("；{} 已低于告警线，省着点用", names.join("、"))
+    };
+    if let Some(best) = healthy.first() {
+        let bp = best.remaining_pct.unwrap_or_default();
+        let mut s = format!("建议优先使用 {}（剩余 {:.0}%）", best.name, bp);
+        s.push_str(&danger_suffix);
+        if best.level == "danger" {
+            s.push_str("；所有工具都偏紧，考虑先处理低优先级任务或补充额度");
+        }
+        s.push('.');
+        return s;
     }
-    if best.level == "danger" {
-        s.push_str("；所有工具都偏紧，考虑先处理低优先级任务或补充额度");
+    if let Some(best) = credit_only.first() {
+        let rem = best
+            .items
+            .iter()
+            .filter_map(|i| i.remaining)
+            .fold(0.0_f64, f64::max);
+        let mut s = format!("建议优先使用 {}（剩余 {} 积分）", best.name, fmt_num(rem));
+        s.push_str(&danger_suffix);
+        s.push('.');
+        return s;
     }
-    s.push('.');
-    s
+    format!(
+        "所有套餐额度都低于告警线（剩余 < {:.0}%）：建议先补充额度，或只处理低优先级任务。",
+        threshold
+    )
+}
+
+fn fmt_num(v: f64) -> String {
+    if (v.fract()).abs() < 1e-9 {
+        format!("{:.0}", v)
+    } else {
+        let s = format!("{:.2}", v);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
 }

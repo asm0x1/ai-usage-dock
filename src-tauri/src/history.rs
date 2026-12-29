@@ -3,12 +3,19 @@ use std::fs;
 use std::path::PathBuf;
 
 /// Normalized quota item for a single billing window
-/// (e.g. ZCode 5-hour window, weekly window, MCP monthly, or a credits pool).
+/// (e.g. ZCode 5-hour rolling window, weekly window, monthly tool quota, or a credits pool).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct QuotaItem {
+    /// short window name, e.g. "滚动用量" / "每周用量" / "每月用量"
     pub label: String,
+    /// secondary caption, e.g. "5 小时窗口"
+    #[serde(default)]
+    pub sub: Option<String>,
     /// remaining percentage 0-100
     pub remaining_pct: Option<f64>,
+    /// used percentage 0-100 (100 = exhausted)
+    #[serde(default)]
+    pub used_pct: Option<f64>,
     /// remaining absolute value
     pub remaining: Option<f64>,
     /// total window size
@@ -35,6 +42,21 @@ pub struct ProviderReport {
     pub currency: Option<String>,
     /// headline metric used for history/rate (remaining pct or balance)
     pub headline: Option<f64>,
+    /// plan tier (GLM: data.level, e.g. "lite")
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// DeepSeek today's request count (platform web usage API)
+    #[serde(default)]
+    pub today_requests: Option<u64>,
+    /// DeepSeek today's token total (prompt cache hit/miss + response)
+    #[serde(default)]
+    pub today_tokens: Option<u64>,
+    /// non-fatal error while fetching today's usage (e.g. web login expired)
+    #[serde(default)]
+    pub usage_error: Option<String>,
+    /// true when the platform web token is missing or expired
+    #[serde(default)]
+    pub usage_unauthorized: bool,
     pub updated_at: i64,
 }
 

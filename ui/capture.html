@@ -15,7 +15,7 @@
     .steps li:last-child { margin-bottom: 0; }
     .toolbar { display: flex; gap: 6px; margin-bottom: 8px; }
     .toolbar button { flex: 1; font-size: 12px; padding: 5px 8px; }
-    .status { font-size: 11px; color: var(--muted); padding: 6px 0; }
+    .status { font-size: 11px; color: var(--muted); padding: 6px 0; display: flex; align-items: center; gap: 6px; }
     .status.live { color: var(--good); }
     #list { flex: 1; overflow-y: auto; min-height: 120px; }
     .cap-item { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; margin-bottom: 8px; }
@@ -36,35 +36,39 @@
     .role.pct { background: color-mix(in srgb, var(--info) 16%, var(--card)); color: var(--info); }
     .role.total, .role.used { background: color-mix(in srgb, var(--warn) 16%, var(--card)); color: var(--warn); }
     .cap-foot { border-top: 1px solid var(--border); padding-top: 9px; margin-top: 8px; }
-    .cap-foot label { margin-bottom: 6px; font-size: 11px; }
+    .cap-foot label { margin-bottom: 6px; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
     .cap-foot input { padding: 5px 7px; font-size: 11px; }
     .err-banner { background: color-mix(in srgb, var(--danger) 12%, var(--card)); color: var(--danger);
-                  border-radius: 7px; padding: 7px 9px; font-size: 11px; margin-bottom: 8px; }
-    .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); margin-right: 5px; }
+                  border-radius: 7px; padding: 7px 9px; font-size: 11px; margin-bottom: 8px; word-break: break-word; }
+    .ok-banner { background: color-mix(in srgb, var(--good) 12%, var(--card)); color: var(--good);
+                 border-radius: 7px; padding: 7px 9px; font-size: 11px; margin-bottom: 8px; }
+    .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); margin-right: 5px; flex: none; }
+    .token-item { border-color: color-mix(in srgb, var(--good) 40%, var(--border)); }
   </style>
 </head>
 <body>
   <div class="cap-head">
     <h1 id="title">账号连接助手</h1>
-    <button id="btn-close" title="关闭向导">✕</button>
+    <button id="btn-close" class="icon-btn" title="关闭向导">✕</button>
   </div>
 
-  <ol class="steps">
+  <ol class="steps" id="steps">
     <li>在左侧<strong>登录窗口</strong>正常登录（扫码 / 验证码）</li>
     <li>登录后打开网站里的<strong>「套餐 / 用量 / 积分」</strong>页面</li>
     <li>下方会自动出现捕获的接口，勾选<strong>「剩余」</strong>字段，点完成连接</li>
   </ol>
 
   <div class="toolbar">
-    <button id="btn-goto">打开用量页 →</button>
-    <button id="btn-clear">清空捕获</button>
+    <button id="btn-goto" class="ghost">打开用量页 →</button>
+    <button id="btn-clear" class="ghost">清空捕获</button>
   </div>
 
   <div id="status" class="status"><span class="spin"></span>等待登录与页面请求…</div>
   <div id="err" class="err-banner hidden"></div>
+  <div id="ok" class="ok-banner hidden"></div>
   <div id="list"></div>
 
-  <div class="cap-foot">
+  <div class="cap-foot" id="foot">
     <label>总量字段路径（可选，用来算剩余百分比）
       <input type="text" id="total-path" placeholder="自动从同一接口推荐" />
     </label>
@@ -91,9 +95,17 @@
     const ROLE_TEXT = {
       remaining: "剩余", pct: "百分比", total: "总量", used: "已用", other: "数值", ignore: "数值"
     };
+    const LABELS = { workbuddy: "WorkBuddy", autoclaw: "AutoClaw", deepseek_web: "DeepSeek" };
+
+    function isDeepSeek() { return providerId === "deepseek_web"; }
 
     function setError(msg) {
       const el = $("err");
+      if (msg) { el.textContent = msg; el.classList.remove("hidden"); }
+      else el.classList.add("hidden");
+    }
+    function setOk(msg) {
+      const el = $("ok");
       if (msg) { el.textContent = msg; el.classList.remove("hidden"); }
       else el.classList.add("hidden");
     }
@@ -103,17 +115,37 @@
     }
 
     function render() {
-      $("status").innerHTML = items.length
-        ? `<span class="spin"></span>已捕获 ${items.length} 条接口响应，选择一条里的剩余字段`
-        : `<span class="spin"></span>等待登录与页面请求…（可点「打开用量页」触发）`;
+      $("status").innerHTML = isDeepSeek()
+        ? (items.length
+            ? `<span class="spin"></span>已捕获 ${items.length} 条 DeepSeek 平台登录态`
+            : `<span class="spin"></span>等待登录 DeepSeek 平台并打开用量页…`)
+        : (items.length
+            ? `<span class="spin"></span>已捕获 ${items.length} 条接口响应，选择一条里的剩余字段`
+            : `<span class="spin"></span>等待登录与页面请求…（可点「打开用量页」触发）`);
       $("status").classList.toggle("live", items.length > 0);
 
       if (!items.length) {
-        $("list").innerHTML = '<p class="muted small">还没有捕获到含积分/额度字段的 JSON 响应。<br/>在左侧窗口点开套餐或用量页面即可自动捕获。</p>';
+        $("list").innerHTML = isDeepSeek()
+          ? '<p class="muted small">还没有捕获到 DeepSeek 平台登录态。<br/>请在左侧窗口登录，并点「打开用量页」进入 platform.deepseek.com/usage。</p>'
+          : '<p class="muted small">还没有捕获到含积分/额度字段的 JSON 响应。<br/>在左侧窗口点开套餐或用量页面即可自动捕获。</p>';
         $("btn-finish").disabled = true;
         return;
       }
       $("btn-finish").disabled = false;
+
+      if (isDeepSeek()) {
+        selectedItemId = items[0].id;
+        $("list").innerHTML = items.map((it) => `
+          <div class="cap-item token-item">
+            <div class="cap-meta">
+              <span class="badge ok">登录态</span>
+              <span class="badge">${esc(it.method)}</span>
+              <span>${new Date(it.captured_at).toLocaleTimeString()}</span>
+            </div>
+            <div class="cap-url">${esc(it.preview || "")}</div>
+          </div>`).join("");
+        return;
+      }
 
       // keep selection valid
       if (!items.some((i) => i.id === selectedItemId)) {
@@ -163,13 +195,22 @@
     }
 
     async function refreshCaptures() {
-      items = await invoke("get_captures", { provider_id: providerId });
+      items = await invoke("get_captures", { providerId: providerId });
       render();
     }
 
     window.addEventListener("DOMContentLoaded", async () => {
       providerId = await invoke("current_wizard_provider");
-      $("title").textContent = (providerId === "autoclaw" ? "AutoClaw" : "WorkBuddy") + " · 账号连接助手";
+      $("title").textContent = (LABELS[providerId] || "AI 工具") + " · 账号连接助手";
+
+      if (isDeepSeek()) {
+        $("steps").innerHTML = `
+          <li>在左侧<strong>登录窗口</strong>登录 DeepSeek 开放平台（platform.deepseek.com）</li>
+          <li>登录后点下方<strong>「打开用量页 →」</strong>，页面会自动发出用量请求</li>
+          <li>捕获到<strong>平台登录态</strong>后点「完成连接」，会先验证再保存</li>`;
+        $("foot").querySelectorAll("label").forEach((l) => l.remove());
+      }
+
       await refreshCaptures();
 
       await listen("capture-updated", (e) => {
@@ -179,33 +220,40 @@
         }
       });
 
-      $("btn-close").addEventListener("click", () => invoke("close_wizard", { provider_id: providerId }));
+      $("btn-close").addEventListener("click", () => invoke("close_wizard", { providerId: providerId }));
       $("btn-clear").addEventListener("click", async () => {
         selectedItemId = null;
         selectedPath = "";
-        await invoke("clear_captures", { provider_id: providerId });
-        setError("");
+        setError(""); setOk("");
+        await invoke("clear_captures", { providerId: providerId });
       });
       $("btn-goto").addEventListener("click", async () => {
         try {
-          const st = await invoke("wizard_status", { provider_id: providerId });
-          await invoke("wizard_goto", { provider_id: providerId, url: st.usageUrl });
+          const st = await invoke("wizard_status", { providerId: providerId });
+          await invoke("wizard_goto", { providerId: providerId, url: st.usageUrl });
         } catch (err) { setError(String(err)); }
       });
       $("btn-finish").addEventListener("click", async () => {
-        setError("");
+        setError(""); setOk("");
         const btn = $("btn-finish");
         btn.disabled = true;
-        btn.textContent = "正在读取登录态…";
+        btn.textContent = isDeepSeek() ? "正在验证登录态…" : "正在读取登录态并验证…";
         try {
           const res = await invoke("finish_wizard", {
-            provider_id: providerId,
-            item_id: selectedItemId,
-            remaining_path: selectedPath,
-            total_path: $("total-path").value.trim() || null,
-            remaining_pct_path: $("pct-path").value.trim() || null,
+            providerId: providerId,
+            itemId: selectedItemId,
+            remainingPath: isDeepSeek() ? "" : selectedPath,
+            totalPath: isDeepSeek() ? null : ($("total-path").value.trim() || null),
+            remainingPctPath: isDeepSeek() ? null : ($("pct-path").value.trim() || null),
           });
-          btn.textContent = `连接成功 ✓ (${res.cookieCount} 项登录态)`;
+          if (isDeepSeek()) {
+            btn.textContent = "连接成功 ✓";
+            setOk("已保存 DeepSeek 平台登录态，主面板正在刷新今日请求数与 Tokens…");
+          } else {
+            btn.textContent = `连接成功 ✓ (${res.cookieCount} 项登录态)`;
+            const rem = res.remaining != null ? `复核剩余：${res.remaining}` : "验证通过";
+            setOk(`已保存并通过验证（${rem}）。`);
+          }
         } catch (err) {
           setError(String(err));
           btn.disabled = false;

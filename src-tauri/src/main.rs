@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent;
 mod config;
 mod font;
 mod history;
@@ -41,7 +42,10 @@ fn main() {
             get_captures,
             clear_captures,
             finish_wizard,
-            current_wizard_provider
+            current_wizard_provider,
+            get_agent_status,
+            install_agent_hook,
+            uninstall_agent_hook
         ])
         .setup(|app| {
             config::debug_log("setup entered");
@@ -49,6 +53,83 @@ fn main() {
 
             let handle = app.handle().clone();
             tray::initial(&handle);
+
+            // ── Capture events emitted by the injected hook inside remote login pages ──
+            {
+                use tauri::Listener;
+                let cap_app = handle.clone();
+                handle.listen("aidock-capture", move |event| {
+                    let payload = event.payload();
+                    let Ok(v) = serde_json::from_str::<serde_json::Value>(payload) else {
+                        return;
+                    };
+                    let pid = v
+                        .get("providerId")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if pid.is_empty() {
+                        return;
+                    }
+                    let Some(item) = v
+                        .get("item")
+                        .cloned()
+                        .and_then(|it| serde_json::from_value::<session::RawCapture>(it).ok())
+                    else {
+                        return;
+                    };
+                    if let Some(state) = cap_app.try_state::<session::SessionState>() {
+                        session::push_capture(&cap_app, &state, pid, item);
+                    }
+                });
+            }
+
+            // ── Agent status: UDP listener for the ZCode hook ──────────────
+            let udp_app = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let addr = ("127.0.0.1", agent::AGENT_UDP_PORT);
+                let sock = match tokio::net::UdpSocket::bind(addr).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        config::debug_log(&format!("agent udp bind {} failed: {}", agent::AGENT_UDP_PORT, e));
+                        return;
+                    }
+                };
+                config::debug_log(&format!("agent udp listening on 127.0.0.1:{}", agent::AGENT_UDP_PORT));
+                let mut buf = [0u8; 16384];
+                loop {
+                    match sock.recv_from(&mut buf).await {
+                        Ok((n, _)) => {
+                            if let Ok(text) = std::str::from_utf8(&buf[..n]) {
+                                if agent::ingest(text) {
+                                    let _ = udp_app.emit("agent-updated", &agent::status());
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        }
+                    }
+                }
+            });
+
+            // Periodic ticker: catches stale / idle transitions and pushes updates.
+            let tick_app = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last_sig = String::new();
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    let st = agent::status();
+                    let sig = format!(
+                        "{}|{}|{}|{}|{}|{}|{}",
+                        st.state, st.tool, st.detail, st.project, st.stale, st.active, st.hook_installed
+                    );
+                    if sig != last_sig {
+                        last_sig = sig;
+                        let _ = tick_app.emit("agent-updated", &st);
+                    }
+                }
+            });
 
             // first poll immediately, then poll loop
             let h = handle.clone();
@@ -222,9 +303,9 @@ fn push_capture(
 }
 
 #[tauri::command]
-fn open_wizard(
+async fn open_wizard(
     app: AppHandle<Wry>,
-    state: State<session::SessionState>,
+    state: State<'_, session::SessionState>,
     provider_id: String,
 ) -> Result<(), String> {
     session::open_wizard(&app, &state, provider_id)
@@ -260,6 +341,27 @@ fn clear_captures(
     provider_id: String,
 ) {
     session::clear_captures(&app, &state, &provider_id);
+}
+
+// ---------- agent status commands ----------
+
+#[tauri::command]
+fn get_agent_status() -> agent::AgentStatus {
+    agent::status()
+}
+
+#[tauri::command]
+fn install_agent_hook(app: AppHandle<Wry>) -> Result<agent::HookInfo, String> {
+    let info = agent::install_hook()?;
+    let _ = app.emit("agent-updated", &agent::status());
+    Ok(info)
+}
+
+#[tauri::command]
+fn uninstall_agent_hook(app: AppHandle<Wry>) -> Result<agent::HookInfo, String> {
+    let info = agent::uninstall_hook()?;
+    let _ = app.emit("agent-updated", &agent::status());
+    Ok(info)
 }
 
 #[tauri::command]

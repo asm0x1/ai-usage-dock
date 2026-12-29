@@ -25,6 +25,11 @@ pub struct DeepseekConfig {
     pub api_key: String,
     #[serde(default)]
     pub base: Option<String>,
+    /// Web login token of platform.deepseek.com (captured from the
+    /// `Authorization: Bearer ...` header of the usage page API).
+    /// Required for today's request count / token usage.
+    #[serde(default)]
+    pub usage_token: Option<String>,
 }
 
 /// Generic HTTP probe for providers without official APIs
@@ -183,6 +188,7 @@ pub fn ensure_created() {
             enabled: false,
             api_key: String::new(),
             base: None,
+            usage_token: None,
         }),
         workbuddy: Some(HttpProbeConfig {
             enabled: false,
