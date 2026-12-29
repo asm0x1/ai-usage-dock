@@ -23,6 +23,31 @@
 
 需要：Rust 1.77+、（Windows）VS Build Tools C++ 工作负载、（macOS）Xcode Command Line Tools。前端为纯静态文件，无需 Node。
 
+### 方式一：GitHub Actions 云端构建（推荐，本机零安装）
+
+不想在每台电脑上装 Rust / VS Build Tools / Xcode CLT？项目自带 `.github/workflows/build.yml`，推送到 GitHub 后自动构建三份产物：
+
+- macOS Apple Silicon（M 系列芯片）→ `.dmg` / `.app`
+- macOS Intel → `.dmg` / `.app`
+- Windows → NSIS 安装包 + 独立 exe
+
+步骤：
+
+1. GitHub 上新建一个仓库（私有即可；**公开仓库 Actions 完全免费**，私有仓库 macOS 构建消耗免费额度较快）
+2. 推送代码：
+
+   ```bash
+   cd ai-usage-dock
+   git remote add origin https://github.com/<你的用户名>/ai-usage-dock.git
+   git push -u origin main
+   ```
+
+3. 打开仓库的 **Actions** 页面 → 等构建跑完（首次约 10-15 分钟，之后有缓存会快很多）→ 在这次运行的 **Artifacts** 里下载对应平台的安装包
+
+以后改了代码 `git push` 即可自动重新构建，任何电脑上都不需要装构建环境。
+
+### 方式二：本机构建
+
 ```bash
 cd ai-usage-dock/src-tauri
 cargo run            # 开发模式直接跑
