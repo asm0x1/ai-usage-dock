@@ -31,7 +31,6 @@ fn main() {
             refresh_now,
             get_config,
             save_config,
-            set_manual_value,
             get_config_path,
             open_link,
             push_capture,
@@ -249,25 +248,6 @@ fn save_config(app: AppHandle<Wry>, cfg: config::AppConfig) -> Result<(), String
     if let Some(state) = app.try_state::<AppState>() {
         state.alerted.lock().unwrap().clear();
     }
-    tauri::async_runtime::spawn(async move {
-        do_poll(&app).await;
-    });
-    Ok(())
-}
-
-#[tauri::command]
-fn set_manual_value(
-    app: AppHandle<Wry>,
-    remaining: Option<f64>,
-    total: Option<f64>,
-) -> Result<(), String> {
-    let mut cfg = config::load();
-    let m = cfg.autoclaw_manual.get_or_insert_with(Default::default);
-    m.enabled = true;
-    m.remaining = remaining;
-    m.total = total;
-    m.updated_at = Some(history::now_ms());
-    config::save(&cfg)?;
     tauri::async_runtime::spawn(async move {
         do_poll(&app).await;
     });

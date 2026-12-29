@@ -19,14 +19,8 @@ const META = {
     link: "https://www.workbuddy.cn/",
     wizardId: "workbuddy",
   },
-  autoclaw: {
-    name: "AutoClaw",
-    sub: "智谱 · Z.AI 账号自动捕获",
-    link: "https://autoclaw.zhipuai.cn/",
-    wizardId: "autoclaw",
-  },
 };
-const ORDER = ["glm_zcode", "deepseek", "workbuddy", "autoclaw"];
+const ORDER = ["glm_zcode", "deepseek", "workbuddy"];
 const GLM_WINDOWS = [
   { label: "滚动用量", sub: "5 小时窗口" },
   { label: "每周用量", sub: "每周窗口" },
@@ -235,7 +229,7 @@ function render() {
     sug.classList.add("hidden");
   }
 
-  const byId = (id) => ov.providers.find((x) => x.id === id || (id === "autoclaw" && x.id === "autoclaw_manual"));
+  const byId = (id) => ov.providers.find((x) => x.id === id);
   let html = "";
 
   // AI 套餐
@@ -249,7 +243,6 @@ function render() {
   // 其他工具
   html += '<div class="section-title">其他工具</div>';
   html += renderCreditsCard("workbuddy", byId("workbuddy"));
-  html += renderCreditsCard("autoclaw", byId("autoclaw"));
 
   cards.innerHTML = html;
   tickCountdowns();
@@ -441,19 +434,6 @@ function renderCreditsCard(id, p) {
     body = '<p class="meta-line">无额度数据。</p>';
   }
 
-  let extra = "";
-  if (id === "autoclaw") {
-    const rem = p.items && p.items[0] ? p.items[0].remaining : null;
-    const tot = p.items && p.items[0] ? p.items[0].total : null;
-    const updated = p.source === "manual" ? `（手动 · 更新于 ${fmtTime(p.updated_at)}）` : "";
-    extra = `<div class="manual-row">
-      <input type="number" id="ac-manual-rem" placeholder="剩余积分" value="${rem ?? ""}" />
-      <input type="number" id="ac-manual-total" placeholder="总积分" value="${tot ?? ""}" />
-      <button id="btn-ac-save">记录</button>
-    </div>
-    <p class="meta-line small">${updated}在客户端「设置 → 积分详情」看到数字后手动记一下。</p>`;
-  }
-
   let lvl = p.level || "unknown";
   let lvlText = levelText(lvl);
   if (lvl === "unknown" && p.ok && p.items && p.items.some((i) => i.remaining != null)) {
@@ -462,8 +442,7 @@ function renderCreditsCard(id, p) {
   }
   const srcTag =
     p.source === "official" ? "官方接口" :
-    p.source === "session" ? "已连接 · 自动捕获" :
-    p.source === "unofficial" ? "手动接口" : "手动录入";
+    p.source === "session" ? "已连接 · 自动捕获" : "手动接口";
   const connect = `<button class="btn-connect ${p.source === "session" ? "" : "primary"}" data-wizard="${meta.wizardId}">${p.source === "session" ? "重新连接" : "连接账号"}</button>`;
 
   return `<div class="card">
@@ -471,7 +450,7 @@ function renderCreditsCard(id, p) {
       <span class="card-name">${esc(p.name || meta.name)}<span class="card-sub">${esc(meta.sub)} · ${srcTag}</span></span>
       <span class="level ${esc(lvl)}">${esc(lvlText)}</span>
     </div>
-    ${body}${extra}
+    ${body}
     <div class="actions">
       ${connect}
       <button class="open-link" data-url="${esc(meta.link)}">在官网查看 →</button>
@@ -509,19 +488,6 @@ function bindCardActions() {
       b.textContent = old;
     })
   );
-  const saveBtn = $("btn-ac-save");
-  if (saveBtn) {
-    saveBtn.addEventListener("click", async () => {
-      const rem = parseFloat($("ac-manual-rem").value);
-      const tot = parseFloat($("ac-manual-total").value);
-      await invoke("set_manual_value", {
-        remaining: isNaN(rem) ? null : rem,
-        total: isNaN(tot) ? null : tot,
-      });
-      saveBtn.textContent = "已记录 ✓";
-      setTimeout(() => (saveBtn.textContent = "记录"), 1500);
-    });
-  }
 }
 
 // ───────────────────────── settings ─────────────────────────
@@ -554,15 +520,6 @@ async function loadConfigIntoForm() {
   $("cfg-wb-rem").value = wb.remaining_path || "";
   $("cfg-wb-total").value = wb.total_path || "";
   $("cfg-wb-pct").value = wb.remaining_pct_path || "";
-
-  const ac = cfg.autoclaw || {};
-  $("cfg-ac-enabled").checked = !!ac.enabled;
-  $("cfg-ac-url").value = ac.url || "";
-  $("cfg-ac-method").value = ac.method || "POST";
-  $("cfg-ac-cookie").value = (ac.headers || {})["Cookie"] || "";
-  $("cfg-ac-rem").value = ac.remaining_path || "";
-  $("cfg-ac-total").value = ac.total_path || "";
-  $("cfg-ac-pct").value = ac.remaining_pct_path || "";
 }
 
 /** Update a probe config from the form while preserving captured browser headers. */
@@ -625,17 +582,6 @@ async function saveConfigFromForm() {
       total: $("cfg-wb-total").value.trim(),
       pct: $("cfg-wb-pct").value.trim(),
     }),
-    autoclaw: buildProbe(prev.autoclaw, {
-      enabled: $("cfg-ac-enabled").checked,
-      name: "AutoClaw",
-      method: $("cfg-ac-method").value,
-      url: $("cfg-ac-url").value.trim(),
-      cookie: $("cfg-ac-cookie").value.trim(),
-      rem: $("cfg-ac-rem").value.trim(),
-      total: $("cfg-ac-total").value.trim(),
-      pct: $("cfg-ac-pct").value.trim(),
-    }),
-    autoclaw_manual: prev.autoclaw_manual || { enabled: true },
   };
   await invoke("save_config", { cfg });
   pollMinutesLabel = cfg.poll_minutes;

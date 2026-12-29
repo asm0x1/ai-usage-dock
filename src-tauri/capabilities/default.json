@@ -2,7 +2,7 @@
   "identifier": "default",
   "description": "Main window capabilities",
   "local": true,
-  "windows": ["main", "capture-workbuddy", "capture-autoclaw", "capture-deepseek_web"],
+  "windows": ["main", "capture-workbuddy", "capture-deepseek_web"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

@@ -370,32 +370,11 @@ main { display: flex; flex-direction: column; gap: 10px; }
 .metric-value.low { color: var(--danger); }
 .metric-value.na { color: var(--faint); font-size: 13.5px; font-weight: 500; }
 
-/* ── credits cards (WorkBuddy / AutoClaw) ────────────────── */
+/* ── credits card (WorkBuddy) ─────────────────────────────── */
 .credit-main { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .credit-value { font-size: 24px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .credit-value .unit { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 3px; }
 .credit-total { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.manual-row { display: flex; gap: 6px; margin-top: 9px; }
-.manual-row input {
-  flex: 1;
-  min-width: 0;
-  background: var(--card-soft);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 5px 8px;
-  font: inherit;
-  font-size: 12px;
-  color: inherit;
-}
-.manual-row button {
-  flex: none;
-  background: var(--card-soft);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px 11px;
-  font-size: 12px;
-}
-.manual-row button:hover { border-color: var(--accent); color: var(--accent); }
 
 .empty { padding: 22px 12px; text-align: center; color: var(--muted); font-size: 12.5px; }
 

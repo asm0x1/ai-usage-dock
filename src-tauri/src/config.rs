@@ -33,7 +33,7 @@ pub struct DeepseekConfig {
 }
 
 /// Generic HTTP probe for providers without official APIs
-/// (WorkBuddy unofficial endpoint, AutoClaw reverse-engineered endpoint).
+/// (WorkBuddy unofficial endpoint).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HttpProbeConfig {
     #[serde(default)]
@@ -83,18 +83,6 @@ pub struct HttpProbeConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ManualConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub remaining: Option<f64>,
-    #[serde(default)]
-    pub total: Option<f64>,
-    #[serde(default)]
-    pub updated_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppConfig {
     /// poll interval in minutes, default 10
     #[serde(default)]
@@ -108,10 +96,6 @@ pub struct AppConfig {
     pub deepseek: Option<DeepseekConfig>,
     #[serde(default)]
     pub workbuddy: Option<HttpProbeConfig>,
-    #[serde(default)]
-    pub autoclaw: Option<HttpProbeConfig>,
-    #[serde(default)]
-    pub autoclaw_manual: Option<ManualConfig>,
 }
 
 impl AppConfig {
@@ -199,21 +183,6 @@ pub fn ensure_created() {
             unit_label: Some("积分".into()),
             note: Some("推荐点击卡片上的「连接账号」弹窗登录自动捕获；也可在高级配置里手动填 Cookie".into()),
             login_url: Some("https://www.workbuddy.cn/".into()),
-            ..Default::default()
-        }),
-        autoclaw: Some(HttpProbeConfig {
-            enabled: false,
-            name: Some("AutoClaw".into()),
-            method: Some("POST".into()),
-            url: String::new(),
-            headers: HashMap::new(),
-            unit_label: Some("积分".into()),
-            note: Some("推荐点击卡片上的「连接账号」用 Z.AI 统一账号登录自动捕获；或手动录入积分".into()),
-            login_url: Some("https://autoclaw.zhipuai.cn/".into()),
-            ..Default::default()
-        }),
-        autoclaw_manual: Some(ManualConfig {
-            enabled: true,
             ..Default::default()
         }),
     };

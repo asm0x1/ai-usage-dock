@@ -10,7 +10,6 @@ fn prefix_of(id: &str) -> &'static str {
         "glm_zcode" => "Z",
         "deepseek" => "D",
         "workbuddy" => "W",
-        "autoclaw" | "autoclaw_manual" => "A",
         _ => "?",
     }
 }
@@ -139,18 +138,14 @@ fn provider_menu_text(p: Option<&crate::providers::ProviderOverview>, fallback_n
 pub fn build_menu(app: &AppHandle<Wry>, ov: Option<&Overview>) -> Menu<Wry> {
     let providers = ov.map(|o| &o.providers);
 
-    let ids: [(&str, &str); 4] = [
+    let ids: [(&str, &str); 3] = [
         ("glm_zcode", "ZCode"),
         ("deepseek", "DeepSeek"),
         ("workbuddy", "WorkBuddy"),
-        ("autoclaw", "AutoClaw"),
     ];
     let mut info_items: Vec<MenuItemBuilderItem> = Vec::new();
     for (id, name) in ids {
-        let p = providers.and_then(|ps| {
-            ps.iter()
-                .find(|p| p.id == id || (id == "autoclaw" && p.id == "autoclaw_manual"))
-        });
+        let p = providers.and_then(|ps| ps.iter().find(|p| p.id == id));
         let text = provider_menu_text(p, name);
         if let Ok(item) = MenuItemBuilder::with_id(format!("info-{}", id), text)
             .enabled(false)

@@ -113,28 +113,6 @@
         <p class="muted small">推荐：直接点上方卡片里的「连接账号」，在弹窗内登录自动捕获（含浏览器请求头），无需手动填写。此处仅作为高级手动兜底；保存时不会覆盖已捕获的请求头。</p>
       </div>
 
-      <div class="form-group">
-        <h3>AutoClaw（抓包接口，可选）<input type="checkbox" id="cfg-ac-enabled" /></h3>
-        <label>接口地址
-          <input type="text" id="cfg-ac-url" placeholder="AutoClaw 客户端内抓包得到的积分接口" />
-        </label>
-        <label>请求方法
-          <select id="cfg-ac-method">
-            <option value="POST">POST</option>
-            <option value="GET">GET</option>
-          </select>
-        </label>
-        <label>Cookie / 请求头
-          <textarea id="cfg-ac-cookie" rows="2" placeholder="粘贴整段 Cookie"></textarea>
-        </label>
-        <div class="path-grid">
-          <label>剩余积分路径 <input type="text" id="cfg-ac-rem" /></label>
-          <label>总积分路径 <input type="text" id="cfg-ac-total" /></label>
-          <label>剩余%路径（可选） <input type="text" id="cfg-ac-pct" /></label>
-        </div>
-        <p class="muted small">推荐：点卡片里的「连接账号」用 Z.AI 统一账号网页登录自动捕获；抓不到接口也没关系，卡片里可直接手动录入。</p>
-      </div>
-
       <button id="btn-save" class="primary wide">保存并刷新</button>
       <p class="muted small">Key / Cookie / 登录态只保存在本机配置文件，不会上传。</p>
     </div>

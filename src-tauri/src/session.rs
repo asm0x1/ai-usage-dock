@@ -27,7 +27,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use url::Url;
 
-pub const PROVIDERS: [&str; 3] = ["workbuddy", "autoclaw", "deepseek_web"];
+pub const PROVIDERS: [&str; 2] = ["workbuddy", "deepseek_web"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawCapture {
@@ -108,7 +108,6 @@ impl SessionState {
 pub fn default_login_url(provider_id: &str) -> &'static str {
     match provider_id {
         "workbuddy" => "https://www.workbuddy.cn/",
-        "autoclaw" => "https://autoclaw.zhipuai.cn/",
         "deepseek_web" => "https://platform.deepseek.com/usage",
         _ => "https://www.workbuddy.cn/",
     }
@@ -117,7 +116,6 @@ pub fn default_login_url(provider_id: &str) -> &'static str {
 pub fn default_usage_url(provider_id: &str) -> &'static str {
     match provider_id {
         "workbuddy" => "https://www.workbuddy.cn/",
-        "autoclaw" => "https://autoclaw.zhipuai.cn/",
         "deepseek_web" => "https://platform.deepseek.com/usage",
         _ => "https://www.workbuddy.cn/",
     }
@@ -126,7 +124,6 @@ pub fn default_usage_url(provider_id: &str) -> &'static str {
 pub fn provider_label(provider_id: &str) -> &'static str {
     match provider_id {
         "workbuddy" => "WorkBuddy",
-        "autoclaw" => "AutoClaw",
         "deepseek_web" => "DeepSeek",
         _ => "AI 工具",
     }
@@ -698,7 +695,6 @@ pub fn open_wizard(app: &AppHandle<Wry>, state: &SessionState, provider_id: Stri
     let cfg = config::load();
     let probe = match provider_id.as_str() {
         "workbuddy" => cfg.workbuddy.as_ref(),
-        "autoclaw" => cfg.autoclaw.as_ref(),
         _ => None,
     };
     let login_url = probe
@@ -944,7 +940,7 @@ pub async fn finish_wizard(
         }));
     }
 
-    // ── WorkBuddy / AutoClaw session capture ─────────────────────────────
+    // ── WorkBuddy session capture ────────────────────────────────────────
     let remaining_path = remaining_path.trim().to_string();
     if remaining_path.is_empty() {
         return Err("请选择剩余积分字段".into());
@@ -979,18 +975,11 @@ pub async fn finish_wizard(
     }
 
     let method = item.method.clone();
-    let mut probe: HttpProbeConfig = match provider_id.as_str() {
-        "workbuddy" => cfg.workbuddy.clone().unwrap_or_else(|| HttpProbeConfig {
-            name: Some("WorkBuddy".into()),
-            unit_label: Some("积分".into()),
-            ..Default::default()
-        }),
-        _ => cfg.autoclaw.clone().unwrap_or_else(|| HttpProbeConfig {
-            name: Some("AutoClaw".into()),
-            unit_label: Some("积分".into()),
-            ..Default::default()
-        }),
-    };
+    let mut probe: HttpProbeConfig = cfg.workbuddy.clone().unwrap_or_else(|| HttpProbeConfig {
+        name: Some("WorkBuddy".into()),
+        unit_label: Some("积分".into()),
+        ..Default::default()
+    });
     probe.enabled = true;
     probe.url = item.url.clone();
     probe.method = Some(method.clone());
@@ -1023,10 +1012,7 @@ pub async fn finish_wizard(
         ));
     }
 
-    match provider_id.as_str() {
-        "workbuddy" => cfg.workbuddy = Some(probe.clone()),
-        _ => cfg.autoclaw = Some(probe.clone()),
-    }
+    cfg.workbuddy = Some(probe.clone());
     let remaining_val = check.items.first().and_then(|i| i.remaining);
     config::save(&cfg)?;
     close_wizard(app, &provider_id);

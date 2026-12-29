@@ -17,7 +17,6 @@
 | ZCode（GLM Coding Plan） | 事实标准监控接口 `/api/monitor/usage/quota/limit` | Coding Plan API Key | 滚动（5 小时窗口）/ 每周 / 每月三档用量（百分比 + 距重置倒计时/重置时间）；套餐未返回的窗口显示 `--` |
 | DeepSeek | 官方接口 `/user/balance` + 平台用量接口 | API Key + 平台网页登录态 | 账户余额（低于 5 元变红）；今日请求数 / 今日 Tokens 需在向导里登录 platform.deepseek.com 抓取 Bearer Token |
 | WorkBuddy | 应用内弹窗登录 + 自动捕获 | 网页登录一次（自动提取登录态与请求头指纹） | 无需 F12 抓包；会话过期时点「重新连接」 |
-| AutoClaw | 应用内 Z.AI 统一账号登录 + 自动捕获 | 网页登录一次；或纯手动录入 | 无需 F12 抓包；始终保留手动录入兜底 |
 
 > 凭据只存本机：`~/.config/ai-usage-dock/config.json`（Windows 在 `%APPDATA%\ai-usage-dock\config.json`），不会上传到任何服务器。
 
@@ -67,7 +66,7 @@ npx tauri build      # Windows 出 NSIS 安装包；macOS 出 .app/.dmg
 
 ## 配置指引
 
-ZCode / DeepSeek 在面板「高级配置」里填官方 API Key；WorkBuddy / AutoClaw 推荐走**弹窗登录向导**。所有凭据只写入本机 config.json，也可直接编辑。
+ZCode / DeepSeek 在面板「高级配置」里填官方 API Key / 平台登录态；WorkBuddy 推荐走**弹窗登录向导**。所有凭据只写入本机 config.json，也可直接编辑。
 
 ### ZCode（GLM Coding Plan）
 
@@ -87,7 +86,7 @@ ZCode / DeepSeek 在面板「高级配置」里填官方 API Key；WorkBuddy / A
 3. 状态映射：思考中 → `thinking`；工具执行 → `tool`（显示工具名与 Bash 命令 / Edit 文件名）；等待授权 → `waiting`；一轮结束 → `done`；无会话 → `idle`。空闲时显示最近会话所属项目名
 4. 钩子需要本机 Python 3（优先使用 `%LOCALAPPDATA%\Programs\Python\Python*`、`C:\Python*` 等稳定安装路径）
 
-### WorkBuddy / AutoClaw（弹窗登录自动捕获，推荐）
+### WorkBuddy（弹窗登录自动捕获，推荐）
 
 不用打开 F12、不用手抄 Cookie：
 
@@ -101,7 +100,7 @@ ZCode / DeepSeek 在面板「高级配置」里填官方 API Key；WorkBuddy / A
 
 > **为什么之前会提示「鉴权失败」？** WorkBuddy 服务端把登录态绑定在登录时的浏览器请求头指纹上（User-Agent / Origin / Referer）。只回放 Cookie 会被判 401 `invalid_token`。现在注入脚本会同时捕获页面 `fetch`/XHR 的请求头、UA 与页面地址，向导点「完成连接」时**先用原生请求复核通过才保存**，调用失败会直接给出服务端原因并保持向导打开。
 
-**手动兜底**：展开「高级配置」仍可手动填写接口地址、Cookie 和字段路径（如 `data.limits[0].remaining`）；AutoClaw 也可以在卡片里直接记录客户端看到的剩余积分。
+**手动兜底**：展开「高级配置」仍可手动填写接口地址、Cookie 和字段路径（如 `data.TotalCredits`）。
 
 ## 项目结构
 
@@ -137,6 +136,7 @@ ai-usage-dock/
 
 - GLM 团队版套餐 Key 需要额外的组织/项目请求头，暂不支持
 - GLM 部分套餐（如 LITE）只返回滚动/每周两档窗口，没有每月额度；此时「每月用量」显示 `--` 并注明当前套餐未返回该窗口
-- WorkBuddy/AutoClaw 非官方接口不保证长期有效，失效时工具会明确提示而不是瞎猜
+- WorkBuddy 非官方接口不保证长期有效，失效时工具会明确提示而不是瞎猜
+- AutoClaw 已在界面中移除（官方无可用接口、手录需先打开客户端查看，价值不大）
 - DeepSeek 今日请求数/Tokens 依赖 platform.deepseek.com 网页登录态（未登录时显示「未连接」，余额不受影响）
 - 深度用量明细（按任务/模型）仍需到各平台官网导出，本工具只做"剩余额度"监控
