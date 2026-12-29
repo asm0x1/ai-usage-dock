@@ -596,6 +596,7 @@ async function refresh() {
 
 window.addEventListener("DOMContentLoaded", async () => {
   $("btn-refresh").addEventListener("click", refresh);
+  $("btn-mini").addEventListener("click", () => invoke("toggle_mini").catch(() => {}));
   $("btn-settings-toggle").addEventListener("click", () => {
     $("settings-body").classList.toggle("hidden");
     const hidden = $("settings-body").classList.contains("hidden");

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 用量悬浮窗</title>
+  <link rel="stylesheet" href="mini.css" />
+</head>
+<body>
+  <div id="card" class="card st-idle">
+    <div class="head" data-tauri-drag-region="deep" title="按住拖动 · 点击下方区域打开详细面板">
+      <span id="dot" class="dot idle"></span>
+      <span id="state" class="state">空闲</span>
+      <span id="extra" class="extra"></span>
+      <button id="btn-open" class="head-btn" title="打开详细面板">⤢</button>
+      <button id="btn-hide" class="head-btn subtle" title="隐藏悬浮窗（可在托盘菜单「显示 / 隐藏悬浮窗」重新打开）">×</button>
+    </div>
+    <div id="rows" class="rows" title="点击打开详细面板">
+      <div class="row"><span class="row-label">ZCode</span><span class="row-val"><span class="na">加载中…</span></span></div>
+      <div class="row"><span class="row-label">DeepSeek</span><span class="row-val"><span class="na">加载中…</span></span></div>
+      <div class="row"><span class="row-label">WorkBuddy</span><span class="row-val"><span class="na">加载中…</span></span></div>
+    </div>
+  </div>
+  <script src="mini.js"></script>
+</body>
+</html>

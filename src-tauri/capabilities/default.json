@@ -2,13 +2,15 @@
   "identifier": "default",
   "description": "Main window capabilities",
   "local": true,
-  "windows": ["main", "capture-workbuddy", "capture-deepseek_web"],
+  "windows": ["main", "mini", "capture-workbuddy", "capture-deepseek_web"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-focus",
     "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "opener:default",
     "notification:default"
   ]

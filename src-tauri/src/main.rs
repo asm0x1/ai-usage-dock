@@ -4,6 +4,7 @@ mod agent;
 mod config;
 mod font;
 mod history;
+mod mini;
 mod providers;
 mod session;
 mod tray;
@@ -44,7 +45,10 @@ fn main() {
             current_wizard_provider,
             get_agent_status,
             install_agent_hook,
-            uninstall_agent_hook
+            uninstall_agent_hook,
+            open_main,
+            toggle_mini,
+            hide_mini
         ])
         .setup(|app| {
             config::debug_log("setup entered");
@@ -52,6 +56,11 @@ fn main() {
 
             let handle = app.handle().clone();
             tray::initial(&handle);
+
+            // ── Compact always-on-top desktop widget ─────────────────────
+            if let Err(e) = mini::create(&handle) {
+                config::debug_log(&format!("mini window create failed: {}", e));
+            }
 
             // ── Capture events emitted by the injected hook inside remote login pages ──
             {
@@ -144,7 +153,22 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() != "main" {
+            let label = window.label();
+            if label == mini::LABEL {
+                match event {
+                    tauri::WindowEvent::Moved(pos) => {
+                        mini::save_pos(pos.x, pos.y);
+                    }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        // closing the floating widget only hides it
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            if label != "main" {
                 return;
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -166,6 +190,29 @@ pub fn toggle_window(app: &AppHandle<Wry>) {
             let _ = w.set_focus();
         }
     }
+}
+
+// ---------- floating widget commands ----------
+
+#[tauri::command]
+fn open_main(app: AppHandle<Wry>) -> Result<(), String> {
+    let w = app
+        .get_webview_window("main")
+        .ok_or_else(|| "主窗口不存在".to_string())?;
+    let _ = w.unminimize();
+    w.show().map_err(|e| e.to_string())?;
+    w.set_focus().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_mini(app: AppHandle<Wry>) {
+    mini::toggle(&app);
+}
+
+#[tauri::command]
+fn hide_mini(app: AppHandle<Wry>) {
+    mini::hide(&app);
 }
 
 pub async fn do_poll(app: &AppHandle<Wry>) {

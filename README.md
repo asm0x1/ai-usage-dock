@@ -8,6 +8,7 @@
 - 剩余低于告警线（默认 20%）时发系统通知
 - 关闭面板窗口只是隐藏，程序常驻托盘；从托盘菜单「退出」才真正退出
 - **Agent 状态卡**：实时显示 ZCode 会话正在思考 / 执行工具（工具名 + Bash 命令或 Edit 文件名）/ 等待授权 / 思考完成 / 空闲；不在执行时显示所属项目名
+- **桌面悬浮缩略窗**：始终置顶的小尺寸无边框卡片（约 320×180），可拖动并记住位置；顶部显示 Agent 状态（状态点 + 状态文字 + 工具/项目细节），下方三行摘要显示 ZCode 滚动/每周/每月用量、DeepSeek 余额与今日请求/Tokens、WorkBuddy 剩余积分；点击任意用量行或 `⤢` 打开详细面板，`×` 隐藏；托盘菜单「显示 / 隐藏悬浮窗」或主面板右上角「悬浮窗」按钮可随时切换
 - 深色/浅色主题自适应，卡片按剩余比例变色，100% 时数字标红
 
 ## 支持的工具与数据来源
@@ -113,6 +114,7 @@ ai-usage-dock/
 │   │   ├── history.rs       # 数据类型 + 本地历史缓存（消耗速率来源）
 │   │   ├── font.rs          # 内嵌 5x7 点阵字体（托盘数字图标渲染）
 │   │   ├── tray.rs          # 托盘图标与菜单
+│   │   ├── mini.rs          # 始终置顶的桌面悬浮缩略窗（创建、位置记忆、显隐切换）
 │   │   ├── session.rs       # 弹窗登录向导：注入拦截、字段发现、请求头/Cookie 提取与复核
 │   │   ├── agent.rs         # Agent 状态机 + UDP 上报监听 + ZCode 钩子安装/卸载
 │   │   ├── hooks/aidock-zcode-hook.py  # 内嵌到二进制的 ZCode 钩子脚本
@@ -120,8 +122,9 @@ ai-usage-dock/
 │   ├── capabilities/        # default.json（本地窗口）/ remote-capture.json（登录向导页面事件上报）
 │   ├── tauri.conf.json
 │   └── icons/
-├── ui/                      # 面板 + 连接助手（capture.html，纯静态 HTML/CSS/JS）
+├── ui/                      # 面板 + 悬浮缩略窗 + 连接助手（纯静态 HTML/CSS/JS）
 │   ├── index.html / app.js / style.css
+│   ├── mini.html / mini.js / mini.css  # 桌面悬浮缩略窗（始终置顶）
 │   └── capture.html         # 登录捕获候选确认浮窗
 ├── docs/PLAN-login-capture.md
 └── tools/gen-icon.cjs       # 图标生成脚本

@@ -158,6 +158,7 @@ pub fn build_menu(app: &AppHandle<Wry>, ov: Option<&Overview>) -> Menu<Wry> {
     let sep1 = PredefinedMenuItem::separator(app).ok();
     let refresh = MenuItemBuilder::with_id("refresh", "刷新数据").build(app).ok();
     let toggle = MenuItemBuilder::with_id("toggle", "打开面板").build(app).ok();
+    let toggle_mini = MenuItemBuilder::with_id("toggle-mini", "显示 / 隐藏悬浮窗").build(app).ok();
     let sep2 = PredefinedMenuItem::separator(app).ok();
     let quit = MenuItemBuilder::with_id("quit", "退出").build(app).ok();
 
@@ -172,6 +173,9 @@ pub fn build_menu(app: &AppHandle<Wry>, ov: Option<&Overview>) -> Menu<Wry> {
         refs.push(i);
     }
     if let Some(i) = toggle.as_ref() {
+        refs.push(i);
+    }
+    if let Some(i) = toggle_mini.as_ref() {
         refs.push(i);
     }
     if let Some(s) = sep2.as_ref() {
@@ -214,6 +218,7 @@ pub fn initial(app: &AppHandle<Wry>) {
                 });
             }
             "toggle" => crate::toggle_window(app),
+            "toggle-mini" => crate::mini::toggle(app),
             "quit" => app.exit(0),
             _ => {}
         })
