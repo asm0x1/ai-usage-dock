@@ -14,7 +14,7 @@
 
 | 工具 | 数据来源 | 需要的凭据 | 说明 |
 |---|---|---|---|
-| ZCode（GLM Coding Plan） | 事实标准监控接口 `/api/monitor/usage/quota/limit` | Coding Plan API Key | 滚动（5 小时窗口）/ 每周 / 每月三档用量（百分比 + 距重置倒计时/重置时间）；套餐未返回的窗口显示 `--` |
+| ZCode（GLM Coding Plan） | 事实标准监控接口 `/api/monitor/usage/quota/limit` | Coding Plan API Key | 滚动（5 小时窗口）/ 每周 / 每月三档用量（百分比 + 距重置倒计时/重置时间）；套餐未返回的窗口不展示 |
 | DeepSeek | 官方接口 `/user/balance` + 平台用量接口 | API Key + 平台网页登录态 | 账户余额（低于 5 元变红）；今日请求数 / 今日 Tokens 需在向导里登录 platform.deepseek.com 抓取 Bearer Token |
 | WorkBuddy | 应用内弹窗登录 + 自动捕获 | 网页登录一次（自动提取登录态与请求头指纹） | 无需 F12 抓包；会话过期时点「重新连接」 |
 
@@ -135,7 +135,7 @@ ai-usage-dock/
 ## 已知限制
 
 - GLM 团队版套餐 Key 需要额外的组织/项目请求头，暂不支持
-- GLM 部分套餐（如 LITE）只返回滚动/每周两档窗口，没有每月额度；此时「每月用量」显示 `--` 并注明当前套餐未返回该窗口
+- GLM 部分套餐（如 LITE）只返回滚动/每周两档窗口、没有每月额度；未返回的窗口（如「每月用量」）会直接隐藏，只展示套餐实际返回的窗口
 - WorkBuddy 非官方接口不保证长期有效，失效时工具会明确提示而不是瞎猜
 - AutoClaw 已在界面中移除（官方无可用接口、手录需先打开客户端查看，价值不大）
 - DeepSeek 今日请求数/Tokens 依赖 platform.deepseek.com 网页登录态（未登录时显示「未连接」，余额不受影响）

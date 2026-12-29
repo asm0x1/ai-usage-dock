@@ -271,17 +271,7 @@ function renderPlanCard(id, p) {
   let rows = "";
   for (const w of GLM_WINDOWS) {
     const it = (p.items || []).find((x) => x.label === w.label) || null;
-    if (!it) {
-      rows += `<div class="quota-row missing">
-        <div class="quota-main">
-          <div class="quota-title"><span class="quota-label">${w.label}</span><span class="quota-sub">${w.sub}</span></div>
-          <span class="quota-pct">--</span>
-        </div>
-        <div class="bar"><div style="width:0%"></div></div>
-        <div class="quota-foot"><span>当前套餐未返回该窗口</span><span class="reset"></span></div>
-      </div>`;
-      continue;
-    }
+    if (!it) continue; // 套餐未返回该窗口时不展示这一行
     const used = it.used_pct != null ? it.used_pct : (it.remaining_pct != null ? 100 - it.remaining_pct : null);
     const full = used != null && used >= 100;
     const warnpct = used != null && used >= 85 && used < 100;
