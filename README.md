@@ -23,19 +23,16 @@
 
 ## 快速开始（开发者本机构建）
 
-需要：Rust 1.77+、（Windows）VS Build Tools C++ 工作负载、（macOS）Xcode Command Line Tools。前端为纯静态文件，无需 Node。
+需要：Rust 1.77+、（Windows）VS Build Tools C++ 工作负载。前端为纯静态文件，日常 `cargo` 构建无需 Node；打安装包用仓库自带的 `@tauri-apps/cli`（`npm ci`）。
 
-### 方式一：GitHub Actions 云端构建（推荐，本机零安装）
+### 方式一：GitHub Actions 云端构建并部署（推荐，本机零安装）
+不想在每台电脑上装 Rust / VS Build Tools？项目自带 `.github/workflows/build.yml`，推送到 GitHub 后自动构建 Windows 产物：
 
-不想在每台电脑上装 Rust / VS Build Tools / Xcode CLT？项目自带 `.github/workflows/build.yml`，推送到 GitHub 后自动构建三份产物：
-
-- macOS Apple Silicon（M 系列芯片）→ `.dmg` / `.app`
-- macOS Intel → `.dmg` / `.app`
-- Windows → NSIS 安装包 + 独立 exe
+- Windows → NSIS 安装包（`AI Usage Dock_x.y.z_x64-setup.exe`）+ 独立 exe
 
 步骤：
 
-1. GitHub 上新建一个仓库（私有即可；**公开仓库 Actions 完全免费**，私有仓库 macOS 构建消耗免费额度较快）
+1. GitHub 上新建一个仓库（私有即可；**公开仓库 Actions 完全免费**）
 2. 推送代码：
 
    ```bash
@@ -44,7 +41,8 @@
    git push -u origin main
    ```
 
-3. 打开仓库的 **Actions** 页面 → 等构建跑完（首次约 10-15 分钟，之后有缓存会快很多）→ 在这次运行的 **Artifacts** 里下载对应平台的安装包
+3. 打开仓库的 **Actions** 页面 → 等构建跑完（首次约 10-15 分钟，之后有缓存会快很多）→ 在这次运行的 **Artifacts** 里下载 `ai-usage-dock-windows`（含安装包与 exe）
+4. 打 tag 即为"部署到 Release"：`git tag v0.1.0 && git push origin v0.1.0`，工作流会把安装包和 exe 自动挂到该 tag 的 GitHub Release 上
 
 以后改了代码 `git push` 即可自动重新构建，任何电脑上都不需要装构建环境。
 
@@ -56,14 +54,14 @@ cargo run            # 开发模式直接跑
 cargo build --release
 ```
 
-打安装包（可选，需要 tauri CLI）：
+打安装包（可选）：
 
 ```bash
-npm i -g @tauri-apps/cli
-npx tauri build      # Windows 出 NSIS 安装包；macOS 出 .app/.dmg
+npm ci
+npm run tauri build -- --bundles nsis   # 产物：src-tauri/target/release/bundle/nsis/*-setup.exe
 ```
 
-两台电脑（Mac / Windows）各构建一次即可，配置文件各自独立。
+两台电脑（Mac / Windows）各构建一次即可，配置文件各自独立。macOS 打包需另备 `icon.icns` 并把 `bundle.targets` 换成 `dmg`/`app`，当前工作流只覆盖 Windows。
 
 ## 配置指引
 

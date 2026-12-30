@@ -1,44 +1,52 @@
-name: Build Desktop Apps
+name: Build & Deploy (Windows)
 
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-          - platform: windows-latest
-            args: ""
-    runs-on: ${{ matrix.platform }}
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: ai-usage-dock/src-tauri
+          workspaces: src-tauri
 
-      - name: Build app
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Tauri CLI
+        run: npm ci
+
+      - name: Build app and NSIS installer
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
         with:
-          projectPath: ai-usage-dock
-          args: ${{ matrix.args }}
+          name: ai-usage-dock-windows
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/ai-usage-dock.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/ai-usage-dock.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe
