@@ -22,9 +22,9 @@ const META = {
 };
 const ORDER = ["glm_zcode", "deepseek", "workbuddy"];
 const GLM_WINDOWS = [
-  { label: "滚动用量", sub: "5 小时窗口" },
-  { label: "每周用量", sub: "每周窗口" },
-  { label: "每月用量", sub: "工具调用" },
+  { label: "滚动剩余", sub: "5 小时窗口" },
+  { label: "每周剩余", sub: "每周窗口" },
+  { label: "每月剩余", sub: "工具调用" },
 ];
 
 function $(id) {
@@ -87,6 +87,12 @@ function barClassUsed(used) {
   if (used >= 100) return "danger";
   if (used >= 85) return "warn";
   return "";
+}
+function barClassRemain(remPct) {
+  if (remPct == null) return "";
+  if (remPct < currentThreshold) return "danger";
+  if (remPct < 50) return "warn";
+  return "good";
 }
 function levelText(lvl) {
   return lvl === "good" ? "充足" : lvl === "warn" ? "偏低" : lvl === "danger" ? "紧张" : "无数据";
@@ -272,33 +278,33 @@ function renderPlanCard(id, p) {
   for (const w of GLM_WINDOWS) {
     const it = (p.items || []).find((x) => x.label === w.label) || null;
     if (!it) continue; // 套餐未返回该窗口时不展示这一行
-    const used = it.used_pct != null ? it.used_pct : (it.remaining_pct != null ? 100 - it.remaining_pct : null);
-    const full = used != null && used >= 100;
-    const warnpct = used != null && used >= 85 && used < 100;
-    const width = used != null ? Math.max(0, Math.min(100, used)) : 0;
-    // absolute numbers
-    let abs = "";
-    if (it.total != null) {
-      const usedAbs = it.remaining != null ? Math.max(0, it.total - it.remaining) : (used != null ? it.total * used / 100 : null);
-      abs = usedAbs != null ? `已用 ${fmtInt(usedAbs, 1)} / ${fmtInt(it.total, 1)}` : `总量 ${fmtInt(it.total, 1)}`;
-    } else if (it.remaining != null) {
-      abs = `剩余 ${fmtInt(it.remaining, 1)}`;
-    } else {
-      abs = "按百分比展示";
-    }
+    const remPct = it.remaining_pct != null ? it.remaining_pct : (it.used_pct != null ? 100 - it.used_pct : null);
+    const remAbs = it.remaining != null
+      ? it.remaining
+      : (it.total != null && remPct != null ? it.total * remPct / 100 : null);
+    const tight = remPct != null && remPct < currentThreshold;
+    const warnpct = remPct != null && remPct >= currentThreshold && remPct < 50;
+    const width = remPct != null ? Math.max(0, Math.min(100, remPct)) : 0;
+    // headline number = remaining absolute value, with total as denominator
+    const mainNum = remAbs != null
+      ? `${fmtInt(remAbs, 1)}${it.total != null ? `<span class="denom"> / ${fmtInt(it.total, 1)}</span>` : ""}`
+      : fmtPct(remPct);
+    const footLeft = remPct != null
+      ? `剩余 ${fmtPct(remPct)}`
+      : (it.total != null ? `总量 ${fmtInt(it.total, 1)}` : "按剩余数量展示");
     let resetText = "";
     if (it.reset_at) {
       resetText = `<span class="reset" data-reset="${it.reset_at}">距重置 ${fmtCountdown(it.reset_at)}（${fmtResetAt(it.reset_at)}）</span>`;
     } else {
-      resetText = `<span class="reset">重置时间：${used === 0 || used == null ? "—" : "未返回"}</span>`;
+      resetText = `<span class="reset">重置时间：${remPct === 100 || remPct == null ? "—" : "未返回"}</span>`;
     }
     rows += `<div class="quota-row">
       <div class="quota-main">
         <div class="quota-title"><span class="quota-label">${esc(w.label)}</span><span class="quota-sub">${esc(it.sub || w.sub)}</span></div>
-        <span class="quota-pct ${full ? "full" : warnpct ? "warnpct" : ""}">${fmtPct(used)}</span>
+        <span class="quota-pct ${tight ? "full" : warnpct ? "warnpct" : "goodpct"}">${mainNum}</span>
       </div>
-      <div class="bar ${barClassUsed(used)}"><div style="width:${width}%"></div></div>
-      <div class="quota-foot"><span>${abs}</span>${resetText}</div>
+      <div class="bar ${barClassRemain(remPct)}"><div style="width:${width}%"></div></div>
+      <div class="quota-foot"><span>${footLeft}</span>${resetText}</div>
     </div>`;
   }
 

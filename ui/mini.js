@@ -84,19 +84,22 @@ function renderAgent() {
 function renderZcode(p) {
   if (!p) return row("ZCode", '<span class="na">未配置</span>');
   if (!p.ok) return row("ZCode", '<span class="na fail">获取失败</span>', p.error || "");
-  const order = ["滚动用量", "每周用量", "每月用量"];
-  const short = { 滚动用量: "滚动", 每周用量: "每周", 每月用量: "每月" };
+  const order = ["滚动剩余", "每周剩余", "每月剩余"];
+  const short = { 滚动剩余: "滚动", 每周剩余: "每周", 每月剩余: "每月" };
   const toks = [];
   for (const lab of order) {
     const it = (p.items || []).find((x) => x.label === lab);
     if (!it) continue;
-    const used =
-      it.used_pct != null ? it.used_pct : it.remaining_pct != null ? 100 - it.remaining_pct : null;
-    const cls = used != null ? (used >= 100 ? "full" : used >= 85 ? "warn" : "") : "";
-    toks.push(`<span class="win ${cls}">${short[lab]} ${fmtPct(used)}</span>`);
+    const remPct =
+      it.remaining_pct != null ? it.remaining_pct : it.used_pct != null ? 100 - it.used_pct : null;
+    const remAbs =
+      it.remaining != null ? it.remaining : (it.total != null && remPct != null ? it.total * remPct / 100 : null);
+    const cls = remPct != null ? (remPct < 20 ? "full" : remPct < 50 ? "warn" : "") : "";
+    const val = remAbs != null ? fmtNum(remAbs) : fmtPct(remPct);
+    toks.push(`<span class="win ${cls}">${short[lab]} ${val}</span>`);
   }
   if (!toks.length) return row("ZCode", '<span class="na">暂无数据</span>');
-  return row("ZCode", toks.join(""), "ZCode 用量（滚动 / 每周 / 每月）");
+  return row("ZCode", toks.join(""), "ZCode 剩余数量（滚动 / 每周 / 每月）");
 }
 
 function renderDeepseek(p) {

@@ -4,10 +4,10 @@ use crate::config::GlmConfig;
 /// GLM Coding Plan / ZCode quota endpoint.
 /// GET {base}/api/monitor/usage/quota/limit
 ///
-/// Returns used percentages (`percentage`) per window:
-///   * unit 3  -> rolling 5-hour window  (滚动用量)
-///   * unit 6  -> weekly window          (每周用量)
-///   * TIME_LIMIT -> monthly tool calls  (每月用量)
+/// Returns quota per window (`remaining` absolute value + `percentage` used):
+///   * unit 3  -> rolling 5-hour window  (滚动剩余)
+///   * unit 6  -> weekly window          (每周剩余)
+///   * TIME_LIMIT -> monthly tool calls  (每月剩余)
 pub async fn fetch(cfg: &GlmConfig) -> ProviderReport {
     let base = cfg
         .base
@@ -76,15 +76,15 @@ pub async fn fetch(cfg: &GlmConfig) -> ProviderReport {
 
         let (order, label, sub): (u8, &str, String) = match typ {
             "CREDIT_LIMIT" | "TOKENS_LIMIT" if unit == 3 => {
-                (0, "滚动用量", "5 小时窗口".to_string())
+                (0, "滚动剩余", "5 小时窗口".to_string())
             }
             "CREDIT_LIMIT" | "TOKENS_LIMIT" if unit == 6 => {
-                (1, "每周用量", "每周窗口".to_string())
+                (1, "每周剩余", "每周窗口".to_string())
             }
-            "TIME_LIMIT" => (2, "每月用量", "工具调用".to_string()),
+            "TIME_LIMIT" => (2, "每月剩余", "工具调用".to_string()),
             "CREDIT_LIMIT" | "TOKENS_LIMIT" => (
                 3,
-                "用量窗口",
+                "剩余额度",
                 format!("unit {} × {}", unit, number),
             ),
             _ => continue,
@@ -107,12 +107,14 @@ pub async fn fetch(cfg: &GlmConfig) -> ProviderReport {
             (Some(c), Some(t)) if t > 0.0 => Some((c / t * 100.0).clamp(0.0, 100.0)),
             _ => None,
         });
-        let remaining_pct = match used_pct {
-            Some(u) => Some((100.0 - u).clamp(0.0, 100.0)),
-            None => match (remaining, total) {
-                (Some(r), Some(t)) if t > 0.0 => Some((r / t * 100.0).clamp(0.0, 100.0)),
-                _ => None,
-            },
+        // Some responses omit `remaining`; derive it from total - used.
+        let remaining = remaining.or_else(|| match (total, current) {
+            (Some(t), Some(c)) => Some((t - c).max(0.0)),
+            _ => None,
+        });
+        let remaining_pct = match (remaining, total) {
+            (Some(r), Some(t)) if t > 0.0 => Some((r / t * 100.0).clamp(0.0, 100.0)),
+            _ => used_pct.map(|u| (100.0 - u).clamp(0.0, 100.0)),
         };
 
         items.push((

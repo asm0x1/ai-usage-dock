@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// (e.g. ZCode 5-hour rolling window, weekly window, monthly tool quota, or a credits pool).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct QuotaItem {
-    /// short window name, e.g. "滚动用量" / "每周用量" / "每月用量"
+    /// short window name, e.g. "滚动剩余" / "每周剩余" / "每月剩余"
     pub label: String,
     /// secondary caption, e.g. "5 小时窗口"
     #[serde(default)]

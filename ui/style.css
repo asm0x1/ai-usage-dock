@@ -322,6 +322,8 @@ main { display: flex; flex-direction: column; gap: 10px; }
 }
 .quota-pct.full { color: var(--danger); }
 .quota-pct.warnpct { color: var(--warn); }
+.quota-pct.goodpct { color: var(--good); }
+.quota-pct .denom { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 2px; }
 .quota-foot {
   display: flex;
   align-items: center;
