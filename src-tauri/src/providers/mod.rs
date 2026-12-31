@@ -53,6 +53,9 @@ pub struct Overview {
     pub providers: Vec<ProviderOverview>,
     pub suggestion: String,
     pub alert_threshold_pct: f64,
+    /// ZCode display metric: remaining_value | remaining_pct | used_pct
+    #[serde(default)]
+    pub glm_display_mode: String,
     pub updated_at: i64,
 }
 
@@ -163,6 +166,11 @@ pub fn build_overview(reports: &[ProviderReport], cfg: &AppConfig) -> Overview {
         providers,
         suggestion,
         alert_threshold_pct: threshold,
+        glm_display_mode: cfg
+            .glm
+            .as_ref()
+            .map(|g| g.display_mode().to_string())
+            .unwrap_or_else(|| "remaining_value".into()),
         updated_at: now_ms(),
     }
 }

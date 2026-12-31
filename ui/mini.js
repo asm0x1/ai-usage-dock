@@ -84,6 +84,8 @@ function renderAgent() {
 function renderZcode(p) {
   if (!p) return row("ZCode", '<span class="na">未配置</span>');
   if (!p.ok) return row("ZCode", '<span class="na fail">获取失败</span>', p.error || "");
+  const mode = (ov && ov.glm_display_mode) || "remaining_value";
+  const threshold = (ov && ov.alert_threshold_pct) || 20;
   const order = ["滚动剩余", "每周剩余", "每月剩余"];
   const short = { 滚动剩余: "滚动", 每周剩余: "每周", 每月剩余: "每月" };
   const toks = [];
@@ -92,14 +94,29 @@ function renderZcode(p) {
     if (!it) continue;
     const remPct =
       it.remaining_pct != null ? it.remaining_pct : it.used_pct != null ? 100 - it.used_pct : null;
+    const usedPct =
+      it.used_pct != null ? it.used_pct : remPct != null ? 100 - remPct : null;
     const remAbs =
       it.remaining != null ? it.remaining : (it.total != null && remPct != null ? it.total * remPct / 100 : null);
-    const cls = remPct != null ? (remPct < 20 ? "full" : remPct < 50 ? "warn" : "") : "";
-    const val = remAbs != null ? fmtNum(remAbs) : fmtPct(remPct);
+    let cls, val;
+    if (mode === "used_pct") {
+      cls = usedPct != null ? (usedPct >= 100 ? "full" : usedPct >= 85 ? "warn" : "") : "";
+      val = fmtPct(usedPct);
+    } else if (mode === "remaining_pct") {
+      cls = remPct != null ? (remPct < threshold ? "full" : remPct < 50 ? "warn" : "") : "";
+      val = fmtPct(remPct);
+    } else {
+      cls = remPct != null ? (remPct < threshold ? "full" : remPct < 50 ? "warn" : "") : "";
+      val = remAbs != null ? fmtNum(remAbs) : fmtPct(remPct);
+    }
     toks.push(`<span class="win ${cls}">${short[lab]} ${val}</span>`);
   }
   if (!toks.length) return row("ZCode", '<span class="na">暂无数据</span>');
-  return row("ZCode", toks.join(""), "ZCode 剩余数量（滚动 / 每周 / 每月）");
+  const tip =
+    mode === "used_pct" ? "ZCode 使用量百分比（滚动 / 每周 / 每月）" :
+    mode === "remaining_pct" ? "ZCode 剩余百分比（滚动 / 每周 / 每月）" :
+    "ZCode 剩余数量（滚动 / 每周 / 每月）";
+  return row("ZCode", toks.join(""), tip);
 }
 
 function renderDeepseek(p) {

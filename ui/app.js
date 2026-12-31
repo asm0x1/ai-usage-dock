@@ -26,6 +26,7 @@ const GLM_WINDOWS = [
   { label: "每周剩余", sub: "每周窗口" },
   { label: "每月剩余", sub: "工具调用" },
 ];
+const GLM_DISPLAY_MODES = ["remaining_value", "remaining_pct", "used_pct"];
 
 function $(id) {
   return document.getElementById(id);
@@ -100,6 +101,7 @@ function levelText(lvl) {
 
 let currentOverview = null;
 let currentThreshold = 20;
+let currentGlmMode = "remaining_value";
 
 // ───────────────────────── Agent status ─────────────────────────
 
@@ -226,6 +228,9 @@ function render() {
   }
 
   currentThreshold = ov.alert_threshold_pct || 20;
+  currentGlmMode = GLM_DISPLAY_MODES.includes(ov.glm_display_mode)
+    ? ov.glm_display_mode
+    : "remaining_value";
   $("updated").textContent = `数据更新于 ${fmtTime(ov.updated_at)} · 每 ${pollMinutesLabel} 分钟自动刷新`;
 
   if (ov.suggestion) {
@@ -274,24 +279,56 @@ function renderPlanCard(id, p) {
   const planName = p.plan ? String(p.plan).toUpperCase() : "";
   const sub = `${meta.sub}${planName ? " · " + planName + " 套餐" : ""}`;
   const lvl = p.level || "unknown";
+  const mode = GLM_DISPLAY_MODES.includes(currentGlmMode) ? currentGlmMode : "remaining_value";
   let rows = "";
   for (const w of GLM_WINDOWS) {
     const it = (p.items || []).find((x) => x.label === w.label) || null;
     if (!it) continue; // 套餐未返回该窗口时不展示这一行
     const remPct = it.remaining_pct != null ? it.remaining_pct : (it.used_pct != null ? 100 - it.used_pct : null);
+    const usedPct = it.used_pct != null ? it.used_pct : (remPct != null ? 100 - remPct : null);
     const remAbs = it.remaining != null
       ? it.remaining
       : (it.total != null && remPct != null ? it.total * remPct / 100 : null);
+    const usedAbs = it.total != null && remAbs != null ? Math.max(0, it.total - remAbs) : null;
     const tight = remPct != null && remPct < currentThreshold;
     const warnpct = remPct != null && remPct >= currentThreshold && remPct < 50;
-    const width = remPct != null ? Math.max(0, Math.min(100, remPct)) : 0;
-    // headline number = remaining absolute value, with total as denominator
-    const mainNum = remAbs != null
-      ? `${fmtInt(remAbs, 1)}${it.total != null ? `<span class="denom"> / ${fmtInt(it.total, 1)}</span>` : ""}`
-      : fmtPct(remPct);
-    const footLeft = remPct != null
-      ? `剩余 ${fmtPct(remPct)}`
-      : (it.total != null ? `总量 ${fmtInt(it.total, 1)}` : "按剩余数量展示");
+    const usedFull = usedPct != null && usedPct >= 100;
+    const usedWarn = usedPct != null && usedPct >= 85 && usedPct < 100;
+
+    let mainNum, footLeft, numCls, barCls, width, label;
+    if (mode === "used_pct") {
+      // 最早版本的口径：大数字为已用百分比，进度条按已用填充并按已用着色
+      label = w.label.replace("剩余", "用量");
+      mainNum = fmtPct(usedPct);
+      footLeft = usedAbs != null && it.total != null
+        ? `已用 ${fmtInt(usedAbs, 1)} / ${fmtInt(it.total, 1)}`
+        : (remAbs != null ? `剩余 ${fmtInt(remAbs, 1)}` : "按百分比展示");
+      numCls = usedFull ? "full" : usedWarn ? "warnpct" : "";
+      barCls = barClassUsed(usedPct);
+      width = usedPct != null ? Math.max(0, Math.min(100, usedPct)) : 0;
+    } else if (mode === "remaining_pct") {
+      label = w.label;
+      mainNum = fmtPct(remPct);
+      footLeft = remAbs != null
+        ? `剩余 ${fmtInt(remAbs, 1)}${it.total != null ? ` / ${fmtInt(it.total, 1)}` : ""}`
+        : (it.total != null ? `总量 ${fmtInt(it.total, 1)}` : "按百分比展示");
+      numCls = tight ? "full" : warnpct ? "warnpct" : "goodpct";
+      barCls = barClassRemain(remPct);
+      width = remPct != null ? Math.max(0, Math.min(100, remPct)) : 0;
+    } else {
+      // remaining_value：大数字为剩余数量 / 总量
+      label = w.label;
+      mainNum = remAbs != null
+        ? `${fmtInt(remAbs, 1)}${it.total != null ? `<span class="denom"> / ${fmtInt(it.total, 1)}</span>` : ""}`
+        : fmtPct(remPct);
+      footLeft = remPct != null
+        ? `剩余 ${fmtPct(remPct)}`
+        : (it.total != null ? `总量 ${fmtInt(it.total, 1)}` : "按剩余数量展示");
+      numCls = tight ? "full" : warnpct ? "warnpct" : "goodpct";
+      barCls = barClassRemain(remPct);
+      width = remPct != null ? Math.max(0, Math.min(100, remPct)) : 0;
+    }
+
     let resetText = "";
     if (it.reset_at) {
       resetText = `<span class="reset" data-reset="${it.reset_at}">距重置 ${fmtCountdown(it.reset_at)}（${fmtResetAt(it.reset_at)}）</span>`;
@@ -300,10 +337,10 @@ function renderPlanCard(id, p) {
     }
     rows += `<div class="quota-row">
       <div class="quota-main">
-        <div class="quota-title"><span class="quota-label">${esc(w.label)}</span><span class="quota-sub">${esc(it.sub || w.sub)}</span></div>
-        <span class="quota-pct ${tight ? "full" : warnpct ? "warnpct" : "goodpct"}">${mainNum}</span>
+        <div class="quota-title"><span class="quota-label">${esc(label)}</span><span class="quota-sub">${esc(it.sub || w.sub)}</span></div>
+        <span class="quota-pct ${numCls}">${mainNum}</span>
       </div>
-      <div class="bar ${barClassRemain(remPct)}"><div style="width:${width}%"></div></div>
+      <div class="bar ${barCls}"><div style="width:${width}%"></div></div>
       <div class="quota-foot"><span>${footLeft}</span>${resetText}</div>
     </div>`;
   }
@@ -502,6 +539,9 @@ async function loadConfigIntoForm() {
   $("cfg-glm-enabled").checked = !!glm.enabled;
   $("cfg-glm-key").value = glm.api_key || "";
   $("cfg-glm-base").value = glm.base || "https://open.bigmodel.cn";
+  $("cfg-glm-display").value = GLM_DISPLAY_MODES.includes(glm.display_mode)
+    ? glm.display_mode
+    : "remaining_value";
 
   const ds = cfg.deepseek || {};
   $("cfg-ds-enabled").checked = !!ds.enabled;
@@ -561,6 +601,7 @@ async function saveConfigFromForm() {
       api_key: $("cfg-glm-key").value.trim(),
       base: $("cfg-glm-base").value,
       auth: (prev.glm && prev.glm.auth) || null,
+      display_mode: $("cfg-glm-display").value,
     },
     deepseek: {
       ...(prev.deepseek || {}),

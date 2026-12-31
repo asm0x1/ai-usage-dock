@@ -15,6 +15,19 @@ pub struct GlmConfig {
     /// "raw" (bigmodel.cn) or "bearer" (z.ai); default derived from base
     #[serde(default)]
     pub auth: Option<String>,
+    /// ZCode display metric: "remaining_value" | "remaining_pct" | "used_pct"
+    #[serde(default)]
+    pub display_mode: Option<String>,
+}
+
+impl GlmConfig {
+    pub fn display_mode(&self) -> &str {
+        match self.display_mode.as_deref() {
+            Some("remaining_pct") => "remaining_pct",
+            Some("used_pct") => "used_pct",
+            _ => "remaining_value",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -167,6 +180,7 @@ pub fn ensure_created() {
             api_key: String::new(),
             base: None,
             auth: None,
+            display_mode: Some("remaining_value".into()),
         }),
         deepseek: Some(DeepseekConfig {
             enabled: false,

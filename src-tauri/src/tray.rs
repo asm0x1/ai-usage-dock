@@ -40,6 +40,31 @@ fn tray_text(ov: Option<&Overview>) -> (String, String) {
     }
     match best {
         Some(p) => {
+            if p.id == "glm_zcode" {
+                if let Some(tight) = p
+                    .items
+                    .iter()
+                    .filter(|i| i.remaining_pct.is_some() || i.used_pct.is_some())
+                    .min_by(|a, b| {
+                        a.remaining_pct
+                            .partial_cmp(&b.remaining_pct)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                {
+                    let text = match ov.glm_display_mode.as_str() {
+                        "used_pct" => {
+                            let u = tight
+                                .used_pct
+                                .or_else(|| tight.remaining_pct.map(|r| (100.0 - r).clamp(0.0, 100.0)))
+                                .unwrap_or(0.0);
+                            format!("Z {:.0}%", u)
+                        }
+                        "remaining_value" => format!("Z {:.0}", tight.remaining.unwrap_or(0.0)),
+                        _ => format!("Z {:.0}%", tight.remaining_pct.unwrap_or(0.0)),
+                    };
+                    return (text, p.level.clone());
+                }
+            }
             let text = if p.kind == "balance" {
                 let b = p.balance.unwrap_or(0.0);
                 if b >= 100.0 {
@@ -90,7 +115,11 @@ fn fmt_ms(ms: i64) -> String {
     }
 }
 
-fn provider_menu_text(p: Option<&crate::providers::ProviderOverview>, fallback_name: &str) -> String {
+fn provider_menu_text(
+    p: Option<&crate::providers::ProviderOverview>,
+    fallback_name: &str,
+    glm_mode: &str,
+) -> String {
     match p {
         None => format!("{} · 未配置", fallback_name),
         Some(p) if !p.ok => {
@@ -113,6 +142,35 @@ fn provider_menu_text(p: Option<&crate::providers::ProviderOverview>, fallback_n
                 .iter()
                 .map(|i| {
                     let reset = i.reset_at.map(|t| format!(" ({})", fmt_ms(t))).unwrap_or_default();
+                    if p.id == "glm_zcode" {
+                        let used_pct = i.used_pct.or_else(|| {
+                            i.remaining_pct.map(|r| (100.0 - r).clamp(0.0, 100.0))
+                        });
+                        return match glm_mode {
+                            "used_pct" => format!(
+                                "{}已用 {}{}",
+                                i.label.replace("剩余", "用量"),
+                                fmt_pct(used_pct),
+                                reset
+                            ),
+                            "remaining_pct" => {
+                                format!("{}剩余 {}{}", i.label, fmt_pct(i.remaining_pct), reset)
+                            }
+                            _ => {
+                                let rem = i
+                                    .remaining
+                                    .map(|v| {
+                                        if i.total.unwrap_or(0.0) > 0.0 {
+                                            format!(" {:.0}/{:.0}", v, i.total.unwrap_or(0.0))
+                                        } else {
+                                            format!(" {:.0}", v)
+                                        }
+                                    })
+                                    .unwrap_or_default();
+                                format!("{}剩余 {}{}{}", i.label, fmt_pct(i.remaining_pct), rem, reset)
+                            }
+                        };
+                    }
                     let rem = i
                         .remaining
                         .map(|v| {
@@ -137,6 +195,7 @@ fn provider_menu_text(p: Option<&crate::providers::ProviderOverview>, fallback_n
 
 pub fn build_menu(app: &AppHandle<Wry>, ov: Option<&Overview>) -> Menu<Wry> {
     let providers = ov.map(|o| &o.providers);
+    let glm_mode = ov.map(|o| o.glm_display_mode.as_str()).unwrap_or("remaining_value");
 
     let ids: [(&str, &str); 3] = [
         ("glm_zcode", "ZCode"),
@@ -146,7 +205,7 @@ pub fn build_menu(app: &AppHandle<Wry>, ov: Option<&Overview>) -> Menu<Wry> {
     let mut info_items: Vec<MenuItemBuilderItem> = Vec::new();
     for (id, name) in ids {
         let p = providers.and_then(|ps| ps.iter().find(|p| p.id == id));
-        let text = provider_menu_text(p, name);
+        let text = provider_menu_text(p, name, glm_mode);
         if let Ok(item) = MenuItemBuilder::with_id(format!("info-{}", id), text)
             .enabled(false)
             .build(app)
